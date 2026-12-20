@@ -446,16 +446,16 @@ export class SakuraEffect {
       if (this.nextBlowIn <= 0) {
         this.nextBlowIn = 4.0;
         this.blowPulse = 1.0;
-        for (let k = 0; k < 4; k++) {
+        for (let k = 0; k < 7; k++) {
           this.blowPuffs.push({
-            x: 78 + k * 2,
-            y: 54 + (Math.random() - 0.5) * 4,
-            r: 3.5 + Math.random() * 2.0,
-            vx: 62 + Math.random() * 28,
-            vy: (Math.random() - 0.5) * 14,
-            alpha: 0.68 + Math.random() * 0.18,
+            x: 78 + k * 2.5,
+            y: 53 + (Math.random() - 0.5) * 6,
+            r: 5.0 + Math.random() * 3.0,
+            vx: 72 + Math.random() * 36,
+            vy: (Math.random() - 0.5) * 18,
+            alpha: 0.86 + Math.random() * 0.14,
             age: 0,
-            maxAge: 0.65 + Math.random() * 0.2,
+            maxAge: 0.85 + Math.random() * 0.22,
           });
         }
         // Give nearby petals a smooth carried velocity burst so they reach the pills (~x = 290)
@@ -481,8 +481,8 @@ export class SakuraEffect {
       }
       bp.x += bp.vx * dt;
       bp.y += bp.vy * dt;
-      bp.vx *= Math.exp(-dt * 2.4);
-      bp.r += 12 * dt;
+      bp.vx *= Math.exp(-dt * 2.0);
+      bp.r += 18 * dt;
     }
 
     for (const pv of this.pillVortices) {
@@ -739,17 +739,39 @@ export class SakuraEffect {
     // 5. Falling 3D-tumbling petals & Momo's visible air-blow puffs
     for (const bp of this.blowPuffs) {
       const lf = bp.age / bp.maxAge;
-      const fade = lf < 0.2 ? lf / 0.2 : Math.pow(1 - (lf - 0.2) / 0.8, 1.4);
+      const fade = lf < 0.16 ? lf / 0.16 : Math.pow(1 - (lf - 0.16) / 0.84, 1.15);
       const a = bp.alpha * Math.max(0, fade);
       if (a <= 0.01) continue;
-      const g = ctx.createRadialGradient(bp.x, bp.y, 0, bp.x, bp.y, bp.r);
-      g.addColorStop(0, `rgba(255, 248, 252, ${a})`);
-      g.addColorStop(0.55, `rgba(255, 224, 236, ${a * 0.45})`);
+      const g = ctx.createRadialGradient(bp.x, bp.y, bp.r * 0.1, bp.x, bp.y, bp.r);
+      g.addColorStop(0, `rgba(255, 255, 255, ${Math.min(1, a * 1.05)})`);
+      g.addColorStop(0.48, `rgba(255, 232, 242, ${a * 0.72})`);
+      g.addColorStop(0.82, `rgba(255, 210, 228, ${a * 0.28})`);
       g.addColorStop(1, "rgba(255, 200, 220, 0)");
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(bp.x, bp.y, bp.r, 0, Math.PI * 2);
       ctx.fill();
+
+      // Subtle crisp outer air-ring on fresh puffs so the blow is unmistakably readable
+      if (lf < 0.55) {
+        ctx.strokeStyle = `rgba(255, 250, 253, ${a * 0.35 * (1 - lf / 0.55)})`;
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.arc(bp.x, bp.y, bp.r * 0.86, -0.75, 0.75);
+        ctx.stroke();
+      }
+    }
+    if (this.blowPulse > 0.08) {
+      const wa = Math.min(0.75, this.blowPulse * 0.78);
+      const reach = (1 - this.blowPulse) * 48;
+      ctx.strokeStyle = `rgba(255, 252, 255, ${wa})`;
+      ctx.lineWidth = 1.4;
+      for (let s = -1; s <= 1; s++) {
+        ctx.beginPath();
+        ctx.moveTo(76 + reach * 0.35, 53 + s * 4);
+        ctx.quadraticCurveTo(92 + reach * 0.65, 51 + s * 7, 108 + reach, 53 + s * 9);
+        ctx.stroke();
+      }
     }
     for (const p of this.petals) {
       this.drawPetal(ctx, p.x, p.y, p.size, p.rot, Math.sin(p.tilt), p.alpha, p.color);
