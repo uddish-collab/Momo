@@ -39,6 +39,36 @@ interface Ripple {
   maxAge: number;
 }
 
+interface Bubble {
+  x: number;
+  y: number;
+  size: number;
+  vy: number;
+  phase: number;
+  alpha: number;
+}
+
+interface Pellet {
+  x: number;
+  y: number;
+  vy: number;
+  inWater: boolean;
+  age: number;
+  maxAge: number;
+}
+
+interface Seagrass {
+  x: number;
+  segs: number;
+  pSize: number;
+  phase: number;
+  shade: string;
+  tipShade: string;
+  leftBlade: number;
+  rightBlade: number;
+  leafSeed: number;
+}
+
 interface PillWaveState {
   hovered: boolean;
   level: number;
@@ -79,6 +109,10 @@ export class RainEffect {
   private splashes: Splash[] = [];
   private runoffs: UmbrellaRunoff[] = [];
   private ripples: Ripple[] = [];
+  private bubbles: Bubble[] = [];
+  private pellets: Pellet[] = [];
+  private seagrass: Seagrass[] = [];
+  private nextBubbleIn = 0.7;
   private pillWaves: PillWaveState[] = [];
   private fishes: AquaticCreature[] = [
     { x: 115, y: SIM_H - 16, baseY: SIM_H - 16, dir: 1, speed: 18, boost: 0, kind: "axolotl", scale: 1.75, phase: 0.3, puff: 0, jumpState: "swim", jumpT: 0, vy: 0, tilt: 0 },
@@ -147,6 +181,47 @@ export class RainEffect {
       },
       { passive: true },
     );
+
+    this.cardEl.addEventListener(
+      "click",
+      (e: MouseEvent) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest(".pill")) return;
+        const rect = this.cardEl.getBoundingClientRect();
+        const cx = e.clientX - rect.left;
+        const cy = e.clientY - rect.top;
+        if (cx < 8 || cx > SIM_W - 8) return;
+        for (let i = 0; i < 3; i++) {
+          this.pellets.push({
+            x: cx + (Math.random() - 0.5) * 14,
+            y: Math.min(cy, WATER_BASE_Y - 2) + (Math.random() - 0.5) * 4,
+            vy: 30 + Math.random() * 20,
+            inWater: cy >= WATER_BASE_Y,
+            age: 0,
+            maxAge: 10,
+          });
+        }
+      },
+      { passive: true },
+    );
+
+    const shades = ["#2d7a31", "#3ea63e", "#24692b", "#359242"];
+    const tips = ["#80e86b", "#5fd455", "#6ee060"];
+    const count = 16;
+    for (let i = 0; i < count; i++) {
+      const isKelp = Math.random() < 0.35;
+      this.seagrass.push({
+        x: 16 + Math.random() * (SIM_W - 32),
+        segs: isKelp ? 5 + Math.floor(Math.random() * 4) : 2 + Math.floor(Math.random() * 3),
+        pSize: Math.random() < 0.4 ? 1.5 : 2,
+        phase: Math.random() * Math.PI * 2,
+        shade: shades[Math.floor(Math.random() * shades.length)],
+        tipShade: tips[Math.floor(Math.random() * tips.length)],
+        leftBlade: Math.random() < 0.7 ? 1 + Math.floor(Math.random() * 2) : 0,
+        rightBlade: Math.random() < 0.7 ? 1 + Math.floor(Math.random() * 2) : 0,
+        leafSeed: Math.floor(Math.random() * 10),
+      });
+    }
   }
 
   /** Target look point (in .card coordinates) for Momo to casually watch the axolotl/fishes. */
@@ -318,6 +393,58 @@ export class RainEffect {
       }
     }
 
+    // Rising air bubbles from aquatic creatures
+    this.nextBubbleIn -= dt;
+    if (this.nextBubbleIn <= 0) {
+      this.nextBubbleIn = 0.55 + Math.random() * 0.85;
+      const src = this.fishes[Math.floor(Math.random() * this.fishes.length)];
+      if (src.y > WATER_BASE_Y + 2 && this.bubbles.length < 24) {
+        this.bubbles.push({
+          x: src.x + src.dir * 4,
+          y: src.y - 2,
+          size: Math.random() > 0.5 ? 2 : 1.5,
+          vy: -16 - Math.random() * 10,
+          phase: Math.random() * Math.PI * 2,
+          alpha: 0.65 + Math.random() * 0.25,
+        });
+      }
+    }
+    for (let i = this.bubbles.length - 1; i >= 0; i--) {
+      const b = this.bubbles[i];
+      b.y += b.vy * dt;
+      b.x += Math.sin(t * 5 + b.phase) * 8 * dt;
+      const col = Math.min(this.numCols - 1, Math.max(0, Math.floor(b.x / COL_W)));
+      const surfY = WATER_BASE_Y + this.waterH[col];
+      if (b.y <= surfY) {
+        if (this.ripples.length < 32) {
+          this.ripples.push({ x: b.x, y: surfY + 1, r: 1, maxR: 5, alpha: 0.45, age: 0, maxAge: 0.45 });
+        }
+        this.bubbles.splice(i, 1);
+      }
+    }
+
+    // Click-to-feed floating pellets
+    for (let i = this.pellets.length - 1; i >= 0; i--) {
+      const p = this.pellets[i];
+      p.age += dt;
+      if (p.age >= p.maxAge) {
+        this.pellets.splice(i, 1);
+        continue;
+      }
+      if (!p.inWater) {
+        p.vy += 220 * dt;
+        p.y += p.vy * dt;
+        if (p.y >= WATER_BASE_Y + 2) {
+          p.inWater = true;
+          p.y = WATER_BASE_Y + 3;
+          this.disturbWater(p.x, 12);
+          this.spawnSplash(p.x, WATER_BASE_Y, 0.5, 0);
+        }
+      } else {
+        p.y = WATER_BASE_Y + 4 + Math.sin(t * 3 + p.x * 0.1) * 1.2;
+      }
+    }
+
     for (const pw of this.pillWaves) {
       pw.level += ((pw.hovered ? 0.46 : 0) - pw.level) * Math.min(1, dt * (pw.hovered ? 6.5 : 4.0));
       pw.surge *= Math.exp(-dt * 2.4);
@@ -375,9 +502,36 @@ export class RainEffect {
       } else if (f.kind === "puffer") {
         f.puff = Math.max(0, f.puff - dt * 1.4);
       }
+      // Steer toward nearest food pellet if one is in the water
+      let nearestPelletIdx = -1;
+      let nearestDist = 140;
+      for (let pi = 0; pi < this.pellets.length; pi++) {
+        const pel = this.pellets[pi];
+        if (!pel.inWater) continue;
+        const d = Math.hypot(pel.x - f.x, pel.y - f.y);
+        if (d < nearestDist) {
+          nearestDist = d;
+          nearestPelletIdx = pi;
+        }
+      }
+
+      if (nearestPelletIdx >= 0) {
+        const pel = this.pellets[nearestPelletIdx];
+        f.dir = pel.x >= f.x ? 1 : -1;
+        f.boost = Math.max(f.boost, 20);
+        f.y += (pel.y + 2 - f.y) * Math.min(1, dt * 3.2);
+        if (nearestDist < 10) {
+          this.pellets.splice(nearestPelletIdx, 1);
+          this.disturbWater(f.x, -10);
+          this.bubbles.push({ x: f.x, y: f.y - 2, size: 2, vy: -18, phase: 0, alpha: 0.85 });
+        }
+      } else {
+        const targetY = f.baseY + Math.sin(t * 1.9 + f.phase) * 2.6;
+        f.y += (targetY - f.y) * Math.min(1, dt * 2.2);
+      }
+
       f.boost *= Math.exp(-dt * 2.5);
       f.x += f.dir * (f.speed + f.boost) * dt;
-      f.y = f.baseY + Math.sin(t * 1.9 + f.phase) * 2.6;
       if (f.x > SIM_W - 24) f.dir = -1;
       if (f.x < 24) f.dir = 1;
     }
@@ -586,9 +740,51 @@ export class RainEffect {
       ctx.fill();
     }
 
-    // 5b. Minecraft-style aquatic creatures swimming in the ~34px water
+    // 5b. Random Minecraft-style pixelated seagrass & kelp along bottom edge
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    for (const sg of this.seagrass) {
+      const pSize = sg.pSize;
+      const baseX = Math.round(sg.x);
+      const baseY = Math.round(h);
+      for (let s = 0; s < sg.segs; s++) {
+        const sway = Math.round(Math.sin(t * 1.9 + sg.phase + s * 0.5) * (s * 0.45)) * pSize;
+        const sx = baseX + sway;
+        const sy = baseY - (s + 1) * pSize * 1.5;
+        ctx.fillStyle = s === sg.segs - 1 ? sg.tipShade : sg.shade;
+        ctx.fillRect(sx, sy, pSize, pSize * 1.5);
+        if (s > 0 && s < sg.segs - 1 && (s + sg.leafSeed) % 2 === 0) {
+          const leafSide = (s + sg.leafSeed) % 4 === 0 ? -pSize : pSize;
+          ctx.fillStyle = sg.tipShade;
+          ctx.fillRect(sx + leafSide, sy, pSize, pSize);
+        }
+      }
+      if (sg.leftBlade > 0) {
+        ctx.fillStyle = "#24692b";
+        ctx.fillRect(baseX - pSize * 1.4, baseY - pSize * sg.leftBlade * 1.4, pSize, pSize * sg.leftBlade * 1.4);
+      }
+      if (sg.rightBlade > 0) {
+        ctx.fillStyle = "#2d7a31";
+        ctx.fillRect(baseX + pSize * 1.4, baseY - pSize * sg.rightBlade * 1.4, pSize, pSize * sg.rightBlade * 1.4);
+      }
+    }
+    ctx.restore();
+
+    // 5c. Minecraft-style aquatic creatures swimming in the ~34px water
     for (const f of this.fishes) {
       this.drawFish(ctx, f, t);
+    }
+
+    // 5d. Tiny rising air bubbles & floating food pellets
+    for (const b of this.bubbles) {
+      ctx.fillStyle = `rgba(225, 246, 255, ${b.alpha})`;
+      ctx.fillRect(Math.round(b.x), Math.round(b.y), b.size, b.size);
+    }
+    for (const pel of this.pellets) {
+      ctx.fillStyle = "#e09f3e";
+      ctx.fillRect(Math.round(pel.x - 1), Math.round(pel.y - 1), 3, 2);
+      ctx.fillStyle = "#fff3b0";
+      ctx.fillRect(Math.round(pel.x - 1), Math.round(pel.y - 1), 1, 1);
     }
 
     // 6. Interactive moving bottom water (~34px deep)
