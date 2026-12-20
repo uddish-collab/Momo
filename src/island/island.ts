@@ -106,6 +106,7 @@ export class Island {
   onWake: (() => void) | null = null;
 
   private botPress: { x: number; y: number } | null = null;
+  private snowBlush = false;
   // Where the island sits inside the full-display window, relative to its
   // default top-centre spot. Dragging changes this; the window never moves.
   private islandOffset = { x: 0, y: 0 };
@@ -535,6 +536,28 @@ export class Island {
       setLanguage(resolveLanguage(State.settings.language, systemLanguages()));
       this.renderSettingsPanelContent();
     });
+    const weatherSelect = h(
+      "select",
+      {
+        style:
+          "background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.12);border-radius:6px;color:#fff;font-size:11.5px;padding:3px 6px;outline:none;cursor:pointer;",
+        onchange: (e: Event) => {
+          State.settings.weather = (e.target as HTMLSelectElement).value;
+          void Bridge.saveSettings(State.settings);
+          this.ensureRunning();
+          State.notify();
+        },
+      },
+      h("option", { value: "snow", selected: State.settings.weather === "snow", style: "background:#1a1a1e;color:#fff;" }, tl("Snow")),
+      h("option", { value: "off", selected: State.settings.weather === "off", style: "background:#1a1a1e;color:#fff;" }, tl("Off")),
+    );
+    const weatherRow = h(
+      "div",
+      { style: rowStyle },
+      h("span", { style: "font-size:12px;font-weight:500;" }, tl("Weather")),
+      weatherSelect,
+    );
+
     const langRow = h(
       "div",
       { style: rowStyle },
@@ -724,6 +747,7 @@ export class Island {
       generalTitle,
       autostartRow,
       langRow,
+      weatherRow,
       shortcutsHeader,
       shortcutList,
       shortcutFeedback,
@@ -1522,6 +1546,17 @@ export class Island {
     this.engine.particleOverhang = BOT_OVERHANG;
     this.engine.lookX = this.lookX();
     this.engine.lookY = this.lookY();
+    const snowActive = State.settings.weather === "snow" && State.mode === "expanded" && State.view === "overview";
+    if (snowActive) {
+      this.snowBlush = true;
+      this.engine.blush += (0.55 - this.engine.blush) * Math.min(1, dt * 3);
+    } else if (this.snowBlush) {
+      this.engine.blush += (0 - this.engine.blush) * Math.min(1, dt * 4);
+      if (this.engine.blush < 0.01) {
+        this.engine.blush = 0;
+        this.snowBlush = false;
+      }
+    }
     if (this.engine.morph > 0.3) {
       this.engine.slotHTarget = State.fileDragOver ? 0.2 : 0;
     } else {

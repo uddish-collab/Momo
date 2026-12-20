@@ -39,6 +39,9 @@
     "Hide or show Momo": {
       "ja": "Momoを隠す / 表示"
     },
+    "Off": {
+      "ja": "オフ"
+    },
     "Hold Ctrl, Alt or the Windows key with it.": {
       "ja": "Ctrl、Alt、またはWindowsキーと組み合わせてください。"
     },
@@ -99,6 +102,9 @@
     "Show Momo": {
       "ja": "Momoを表示"
     },
+    "Snow": {
+      "ja": "雪"
+    },
     "Sunglasses": {
       "ja": "サングラス"
     },
@@ -107,6 +113,9 @@
     },
     "Wardrobe…": {
       "ja": "ワードローブ…"
+    },
+    "Weather": {
+      "ja": "天気"
     },
     "Witch hat": {
       "ja": "魔女の帽子"

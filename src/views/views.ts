@@ -5,6 +5,7 @@ import { ICONS } from "./icons";
 import { State, type AgentTask } from "../core/state";
 import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
 import { createMiniBot, pruneMiniBots } from "../momo/minibots";
+import { SnowEffect } from "../momo/snow";
 import { buildWardrobe } from "./wardrobe";
 import type { Outfit, OutfitSelection } from "../momo/wardrobe";
 import { t, tl } from "../i18n/i18n";
@@ -103,17 +104,28 @@ function buildOverview(actions: ViewActions): ViewHost {
     "div",
     {
       class: "stack",
-      style: "padding:0 16px 0 108px;flex-direction:row;align-items:center;justify-content:space-between;gap:12px",
+      style: "position:relative;z-index:1;padding:0 16px 0 108px;flex-direction:row;align-items:center;justify-content:space-between;gap:12px",
     },
     titleWrap,
     pills,
   );
+  const snowCanvas = h("canvas", { id: "snow-canvas" }) as HTMLCanvasElement;
+  const overviewCard = card(null, snowCanvas, body);
+  const snow = new SnowEffect(snowCanvas, overviewCard, pills);
 
   let pillIds = "";
   let lastFocus: string | null = null;
 
   return {
-    el: h("div", { class: "view" }, card(null, body)),
+    el: h("div", { class: "view" }, overviewCard),
+    tick(nowMs: number) {
+      if (State.settings.weather === "snow" && State.mode === "expanded") {
+        snow.tick(nowMs);
+        return true;
+      }
+      snow.clear();
+      return false;
+    },
     sync() {
       const list = State.tasks.slice(0, 4);
       const pillKey = list.map((x) => `${x.id}:${x.color}:${x.pillBadge ?? ""}`).join("|");

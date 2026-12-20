@@ -72,6 +72,8 @@ pub autostart: bool,
     /// ("fr", "pt-BR", "zh-Hans"…). Kept as it comes, like `momo_outfit`: a
     /// code this build doesn't know reads as "".
     pub language: String,
+    /// Overview card weather effect: "snow" or "off".
+    pub weather: String,
     /// Momo on the desktop: whether he lives there, and his spot. Owned by
     /// the Rust side (desktop.rs) — what a webview sends back is ignored.
     pub desktop_momo: DesktopMomoPref,
@@ -132,6 +134,7 @@ impl Default for Settings {
             momo_outfits: BTreeMap::new(),
             pill_colors: BTreeMap::new(),
             language: String::new(),
+            weather: "snow".into(),
             desktop_momo: DesktopMomoPref::default(),
         }
     }
@@ -409,6 +412,7 @@ mod tests {
   "momoOutfits": { "agent_gemini": "bow" },
   "pillColors": { "integration_claude": "#2DD4BF" },
   "language": "pt-BR",
+  "weather": "off",
   "desktopMomo": { "onDesktop": true, "spot": { "x": 1500.5, "y": -300.0, "space": "screen" } }
 }"##;
 
@@ -818,6 +822,7 @@ mod tests {
                 "momoOutfits",
                 "pillColors",
                 "language",
+                "weather",
                 "desktopMomo",
             ]
         );

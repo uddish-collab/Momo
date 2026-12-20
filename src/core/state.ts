@@ -139,6 +139,8 @@ export interface Settings {
    * else English), or one of src/i18n's ten codes ("fr", "pt-BR", "zh-Hans"…).
    */
   language: string;
+  /** Overview card weather effect: "snow" or "off". */
+  weather: string;
   /** Momo on the desktop. Rust owns it: whatever the page sends back is ignored. */
   desktopMomo?: {
     onDesktop: boolean;
@@ -172,6 +174,7 @@ export const DEFAULT_SETTINGS: Settings = {
   momoOutfits: {},
   pillColors: {},
   language: "",
+  weather: "snow",
 };
 
 type Listener = () => void;
