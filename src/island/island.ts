@@ -550,6 +550,7 @@ export class Island {
       },
       h("option", { value: "snow", selected: State.settings.weather === "snow", style: "background:#1a1a1e;color:#fff;" }, tl("Snow")),
       h("option", { value: "rain", selected: State.settings.weather === "rain", style: "background:#1a1a1e;color:#fff;" }, tl("Rain")),
+      h("option", { value: "sakura", selected: State.settings.weather === "sakura", style: "background:#1a1a1e;color:#fff;" }, tl("Sakura")),
       h("option", { value: "off", selected: State.settings.weather === "off", style: "background:#1a1a1e;color:#fff;" }, tl("Off")),
     );
     const weatherRow = h(
@@ -1565,8 +1566,11 @@ export class Island {
       this.engine.lookX = this.lookX();
       this.engine.lookY = this.lookY();
     }
-    const snowActive = State.settings.weather === "snow" && State.mode === "expanded" && State.view === "overview";
-    if (snowActive) {
+    const blushActive =
+      (State.settings.weather === "snow" || State.settings.weather === "sakura") &&
+      State.mode === "expanded" &&
+      State.view === "overview";
+    if (blushActive) {
       this.snowBlush = true;
       this.engine.blush += (0.55 - this.engine.blush) * Math.min(1, dt * 3);
     } else if (this.snowBlush) {

@@ -7,6 +7,7 @@ import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
 import { createMiniBot, pruneMiniBots } from "../momo/minibots";
 import { SnowEffect } from "../momo/snow";
 import { RainEffect } from "../momo/rain";
+import { SakuraEffect } from "../momo/sakura";
 import { buildWardrobe } from "./wardrobe";
 import type { Outfit, OutfitSelection } from "../momo/wardrobe";
 import { t, tl } from "../i18n/i18n";
@@ -112,9 +113,11 @@ function buildOverview(actions: ViewActions): ViewHost {
   );
   const snowCanvas = h("canvas", { id: "snow-canvas" }) as HTMLCanvasElement;
   const rainCanvas = h("canvas", { id: "rain-canvas" }) as HTMLCanvasElement;
-  const overviewCard = card(null, snowCanvas, rainCanvas, body);
+  const sakuraCanvas = h("canvas", { id: "sakura-canvas" }) as HTMLCanvasElement;
+  const overviewCard = card(null, snowCanvas, rainCanvas, sakuraCanvas, body);
   const snow = new SnowEffect(snowCanvas, overviewCard, pills);
   const rain = new RainEffect(rainCanvas, overviewCard, pills);
+  const sakura = new SakuraEffect(sakuraCanvas, overviewCard, pills);
 
   let pillIds = "";
   let lastFocus: string | null = null;
@@ -124,22 +127,33 @@ function buildOverview(actions: ViewActions): ViewHost {
     tick(nowMs: number) {
       const inOverview = State.mode === "expanded" && State.view === "overview";
       const isRain = inOverview && State.settings.weather === "rain";
+      const isSakura = inOverview && State.settings.weather === "sakura";
       overviewCard.classList.toggle("rain-biome", isRain);
+      overviewCard.classList.toggle("sakura-biome", isSakura);
       if (inOverview) {
         if (State.settings.weather === "snow") {
           rain.clear();
+          sakura.clear();
           snow.tick(nowMs, !State.momoOnDesktop);
           return true;
         }
         if (isRain) {
           snow.clear();
+          sakura.clear();
           rain.tick(nowMs, !State.momoOnDesktop);
           State.rainFishX = rain.getWatchTarget().x;
+          return true;
+        }
+        if (State.settings.weather === "sakura") {
+          snow.clear();
+          rain.clear();
+          sakura.tick(nowMs);
           return true;
         }
       }
       snow.clear();
       rain.clear();
+      sakura.clear();
       return false;
     },
     sync() {
