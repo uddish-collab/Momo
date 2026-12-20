@@ -108,6 +108,17 @@ export class SnowEffect {
   private specks: Speck[] = [];
   private breathPuffs: BreathPuff[] = [];
   private pillFrosts: PillFrostState[] = [];
+  private pineTrees = [
+    { x: 14, h: 17, wScale: 0.95, phase: 0.4 },   // left of Momo
+    { x: 108, h: 13, wScale: 0.9, phase: 1.9 },   // close right of Momo
+    { x: 136, h: 24, wScale: 1.05, phase: 0.8 },  // taller pine
+    { x: 149, h: 15, wScale: 0.92, phase: 2.7 },  // small cluster partner
+    { x: 204, h: 21, wScale: 1.0, phase: 4.1 },
+    { x: 268, h: 16, wScale: 0.95, phase: 1.2 },
+    { x: 372, h: 14, wScale: 0.9, phase: 3.4 },   // peeking right side
+    { x: 482, h: 18, wScale: 1.0, phase: 5.0 },
+    { x: 596, h: 21, wScale: 0.96, phase: 2.2 },  // far right snowbank
+  ];
   private numCols = 0;
   private baseHills = new Float32Array(0);
   private heightMap = new Float32Array(0);
@@ -527,6 +538,43 @@ export class SnowEffect {
     ctx.fillStyle = midGrad;
     ctx.fill();
     strokeCrest(3, 0.96, 2.8, 0.021, 3.4, "rgba(255, 255, 255, 0.82)", 1.15);
+
+    // 3b. Little snow-dusted pine trees scattered organically (left of Momo & across the snowdrifts)
+    const groundY = (px: number) => {
+      const col = Math.max(0, Math.min(this.numCols - 1, Math.floor(px / COL_W)));
+      return h - (this.baseHills[col] + this.heightMap[col]);
+    };
+    for (const pt of this.pineTrees) {
+      const ty = groundY(pt.x) + 2;
+      const sway = Math.sin(t * 1.25 + pt.phase) * 0.03;
+      ctx.save();
+      ctx.translate(pt.x, ty);
+      ctx.rotate(sway);
+      ctx.fillStyle = "#4d382a";
+      ctx.fillRect(-1.2, -3.5, 2.4, 4.5);
+      const tiers = [
+        { yBot: -2.5, hTier: pt.h * 0.42, wHalf: pt.h * 0.35 * pt.wScale },
+        { yBot: -pt.h * 0.31, hTier: pt.h * 0.38, wHalf: pt.h * 0.28 * pt.wScale },
+        { yBot: -pt.h * 0.57, hTier: pt.h * 0.36, wHalf: pt.h * 0.20 * pt.wScale },
+      ];
+      for (const tr of tiers) {
+        ctx.fillStyle = "#224638";
+        ctx.beginPath();
+        ctx.moveTo(0, tr.yBot - tr.hTier);
+        ctx.lineTo(-tr.wHalf, tr.yBot);
+        ctx.lineTo(tr.wHalf, tr.yBot);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = "#f4f8ff";
+        ctx.beginPath();
+        ctx.moveTo(0, tr.yBot - tr.hTier);
+        ctx.lineTo(-tr.wHalf * 0.56, tr.yBot - tr.hTier * 0.36);
+        ctx.quadraticCurveTo(0, tr.yBot - tr.hTier * 0.22, tr.wHalf * 0.56, tr.yBot - tr.hTier * 0.36);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
 
     // Layer C: Foreground crisp powdery snowdrift
     traceDrift(0, 1.0, 0, 0, 0);
