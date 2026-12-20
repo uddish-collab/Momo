@@ -1650,7 +1650,7 @@ export class Island {
     const fgRain = typeof document.getElementById === "function"
       ? (document.getElementById("rain-fg-canvas") as HTMLCanvasElement | null)
       : null;
-    if (fgRain && !(expanded && State.view === "overview" && State.settings.weather === "rain")) {
+    if (fgRain && !(expanded && State.view === "overview" && (State.settings.weather === "rain" || State.settings.weather === "sakura"))) {
       fgRain.style.opacity = "0";
     }
 

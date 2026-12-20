@@ -14,6 +14,8 @@ interface Petal {
   size: number;
   vx: number;
   vy: number;
+  blowVx: number;
+  blowVy: number;
   rot: number;
   vr: number;
   tilt: number;
@@ -22,6 +24,17 @@ interface Petal {
   alpha: number;
   color: PetalColor;
   temp: boolean;
+}
+
+interface BlowPuff {
+  x: number;
+  y: number;
+  r: number;
+  vx: number;
+  vy: number;
+  alpha: number;
+  age: number;
+  maxAge: number;
 }
 
 interface Pollen {
@@ -78,6 +91,7 @@ interface TreeFlower {
   outer: string;
   phase: number;
   regrow: number;
+  bloomScale: number;
   vine?: Vine;
 }
 
@@ -152,6 +166,9 @@ export class SakuraEffect {
   private leaves: BranchLeaf[] = [];
   private vines: Vine[] = [];
   private pillVortices: PillVortexState[] = [];
+  private blowPuffs: BlowPuff[] = [];
+  private nextBlowIn = 1.0;
+  private blowPulse = 0;
   private lastMs = 0;
   private pointerX = -999;
   private pointerY = -999;
@@ -179,6 +196,7 @@ export class SakuraEffect {
           outer: fc.outer,
           phase: Math.random() * Math.PI * 2,
           regrow: 0,
+          bloomScale: 1,
         });
       }
     };
@@ -213,6 +231,7 @@ export class SakuraEffect {
         outer: fc.outer,
         phase: v.phase,
         regrow: 0,
+        bloomScale: 1,
         vine: v,
       });
     }
@@ -341,6 +360,7 @@ export class SakuraEffect {
           if (fl.regrow > 0) continue;
           if (Math.hypot(fl.x - cx, fl.y - cy) < 15) {
             fl.regrow = 4.5;
+            fl.bloomScale = 0;
             this.fallingFlowers.push({
               x: fl.x,
               y: fl.y,
@@ -378,6 +398,8 @@ export class SakuraEffect {
       size: 3.0 + Math.random() * 2.5,
       vx: -4 + Math.random() * 14,
       vy: 7 + Math.random() * 9,
+      blowVx: 0,
+      blowVy: 0,
       rot: Math.random() * Math.PI * 2,
       vr: -1.1 + Math.random() * 2.2,
       tilt: Math.random() * Math.PI * 2,
@@ -398,7 +420,7 @@ export class SakuraEffect {
     }
   }
 
-  private stepPhysics(dt: number, t: number) {
+  private stepPhysics(dt: number, t: number, momoPresent: boolean) {
     this.swirlCooldown = Math.max(0, this.swirlCooldown - dt);
     this.pointerVx *= Math.exp(-dt * 5.5);
     this.pointerVy *= Math.exp(-dt * 5.5);
@@ -411,7 +433,56 @@ export class SakuraEffect {
     }
 
     for (const fl of this.treeFlowers) {
-      if (fl.regrow > 0) fl.regrow = Math.max(0, fl.regrow - dt);
+      if (fl.regrow > 0) {
+        fl.regrow = Math.max(0, fl.regrow - dt);
+      } else if (fl.bloomScale < 1) {
+        fl.bloomScale = Math.min(1, fl.bloomScale + dt * 2.6);
+      }
+    }
+
+    // Every 4 seconds, Momo blows a visible puff of air pushing nearby petals all the way to the pills
+    if (momoPresent) {
+      this.nextBlowIn -= dt;
+      if (this.nextBlowIn <= 0) {
+        this.nextBlowIn = 4.0;
+        this.blowPulse = 1.0;
+        for (let k = 0; k < 4; k++) {
+          this.blowPuffs.push({
+            x: 78 + k * 2,
+            y: 54 + (Math.random() - 0.5) * 4,
+            r: 3.5 + Math.random() * 2.0,
+            vx: 62 + Math.random() * 28,
+            vy: (Math.random() - 0.5) * 14,
+            alpha: 0.68 + Math.random() * 0.18,
+            age: 0,
+            maxAge: 0.65 + Math.random() * 0.2,
+          });
+        }
+        // Give nearby petals a smooth carried velocity burst so they reach the pills (~x = 290)
+        for (const p of this.petals) {
+          const dx = p.x - 56;
+          const dy = p.y - 54;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 140) {
+            const f = Math.pow(1 - dist / 140, 0.7);
+            p.blowVx = Math.max(p.blowVx, 165 * f + 60);
+            p.blowVy += (dy / Math.max(12, dist)) * 45 * f - 14 * f;
+          }
+        }
+      }
+    }
+    this.blowPulse *= Math.exp(-dt * 3.5);
+    for (let i = this.blowPuffs.length - 1; i >= 0; i--) {
+      const bp = this.blowPuffs[i];
+      bp.age += dt;
+      if (bp.age >= bp.maxAge) {
+        this.blowPuffs.splice(i, 1);
+        continue;
+      }
+      bp.x += bp.vx * dt;
+      bp.y += bp.vy * dt;
+      bp.vx *= Math.exp(-dt * 2.4);
+      bp.r += 12 * dt;
     }
 
     for (const pv of this.pillVortices) {
@@ -533,9 +604,11 @@ export class SakuraEffect {
         }
       }
       if (p.temp) p.vy += 26 * dt;
-      p.x += (p.vx + Math.sin(t * 0.85 + p.phase) * 10 + wvx) * dt;
-      p.y += (p.vy + Math.cos(t * 1.05 + p.phase) * 3 + wvy) * dt;
-      p.rot += (p.vr + wspin) * dt;
+      p.blowVx *= Math.exp(-dt * 1.35);
+      p.blowVy *= Math.exp(-dt * 1.8);
+      p.x += (p.vx + p.blowVx + Math.sin(t * 0.85 + p.phase) * 10 + wvx) * dt;
+      p.y += (p.vy + p.blowVy + Math.cos(t * 1.05 + p.phase) * 3 + wvy) * dt;
+      p.rot += (p.vr + wspin + p.blowVx * 0.025) * dt;
       p.tilt += p.vtilt * dt;
 
       if (p.y >= SIM_H - 4) {
@@ -570,7 +643,7 @@ export class SakuraEffect {
     }
   }
 
-  tick(nowMs: number) {
+  tick(nowMs: number, momoPresent = true) {
     const rect = this.cardEl.getBoundingClientRect();
     const w = rect.width;
     const h = rect.height;
@@ -587,7 +660,7 @@ export class SakuraEffect {
 
     if (this.lastMs === 0) {
       this.lastMs = nowMs;
-      this.stepPhysics(0.016, nowMs / 1000);
+      this.stepPhysics(0.016, nowMs / 1000, momoPresent);
     } else {
       const elapsed = Math.min(10, Math.max(0, (nowMs - this.lastMs) / 1000));
       let simT = nowMs / 1000 - elapsed;
@@ -595,7 +668,7 @@ export class SakuraEffect {
       while (rem > 0) {
         const step = Math.min(0.05, rem);
         simT += step;
-        this.stepPhysics(step, simT);
+        this.stepPhysics(step, simT, momoPresent);
         rem -= step;
       }
       this.lastMs = nowMs;
@@ -607,13 +680,29 @@ export class SakuraEffect {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    // 1. Soft sakura twilight wash
+    // 1. Soft sakura twilight wash + subtle blossom breeze shimmer shafts
     const tw = ctx.createLinearGradient(0, 0, 0, h);
     tw.addColorStop(0, "rgba(195, 110, 150, 0.14)");
     tw.addColorStop(0.55, "rgba(120, 72, 110, 0.05)");
     tw.addColorStop(1, "rgba(255, 150, 185, 0.09)");
     ctx.fillStyle = tw;
     ctx.fillRect(0, 0, w, h);
+
+    for (let s = 0; s < 3; s++) {
+      const sx = 120 + s * 165 + Math.sin(t * 0.4 + s * 1.8) * 14;
+      const beam = ctx.createLinearGradient(sx, 0, sx + 48, h);
+      beam.addColorStop(0, "rgba(255, 210, 225, 0.07)");
+      beam.addColorStop(0.6, "rgba(255, 232, 200, 0.03)");
+      beam.addColorStop(1, "rgba(255, 210, 225, 0)");
+      ctx.fillStyle = beam;
+      ctx.beginPath();
+      ctx.moveTo(sx - 18, 0);
+      ctx.lineTo(sx + 24, 0);
+      ctx.lineTo(sx + 76, h);
+      ctx.lineTo(sx + 18, h);
+      ctx.closePath();
+      ctx.fill();
+    }
 
     // 2. Huge dark-brownish left-border tree, overarching branches, Loki right vines, leaves & blossoms
     this.drawTree(ctx, t, h);
@@ -647,7 +736,21 @@ export class SakuraEffect {
       }
     }
 
-    // 5. Falling 3D-tumbling petals
+    // 5. Falling 3D-tumbling petals & Momo's visible air-blow puffs
+    for (const bp of this.blowPuffs) {
+      const lf = bp.age / bp.maxAge;
+      const fade = lf < 0.2 ? lf / 0.2 : Math.pow(1 - (lf - 0.2) / 0.8, 1.4);
+      const a = bp.alpha * Math.max(0, fade);
+      if (a <= 0.01) continue;
+      const g = ctx.createRadialGradient(bp.x, bp.y, 0, bp.x, bp.y, bp.r);
+      g.addColorStop(0, `rgba(255, 248, 252, ${a})`);
+      g.addColorStop(0.55, `rgba(255, 224, 236, ${a * 0.45})`);
+      g.addColorStop(1, "rgba(255, 200, 220, 0)");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(bp.x, bp.y, bp.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
     for (const p of this.petals) {
       this.drawPetal(ctx, p.x, p.y, p.size, p.rot, Math.sin(p.tilt), p.alpha, p.color);
     }
@@ -888,12 +991,13 @@ export class SakuraEffect {
       ctx.restore();
     }
 
-    // Multi-colored clickable blossoms
+    // Multi-colored clickable blossoms with gentle bud-pop regrowth
     for (const fl of this.treeFlowers) {
       if (fl.regrow > 0) continue;
+      const pop = fl.bloomScale < 1 ? 0.25 + 0.75 * Math.sin(fl.bloomScale * Math.PI * 0.5) : 1;
       const fx = fl.vine ? fl.x + Math.sin(t * 1.1 + fl.vine.phase) * 2.2 : fl.x + sway * 0.35;
       const fy = fl.y + (fl.vine ? 0 : sway * 0.25);
-      this.drawBlossom(ctx, fx, fy, fl.r, fl.rot + Math.sin(t + fl.phase) * 0.05, fl.inner, fl.outer, 1);
+      this.drawBlossom(ctx, fx, fy, fl.r * pop, fl.rot + Math.sin(t + fl.phase) * 0.05, fl.inner, fl.outer, pop);
     }
   }
 }

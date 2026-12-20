@@ -144,10 +144,10 @@ function buildOverview(actions: ViewActions): ViewHost {
           State.rainFishX = rain.getWatchTarget().x;
           return true;
         }
-        if (State.settings.weather === "sakura") {
+        if (isSakura) {
           snow.clear();
           rain.clear();
-          sakura.tick(nowMs);
+          sakura.tick(nowMs, !State.momoOnDesktop);
           return true;
         }
       }
