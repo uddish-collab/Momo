@@ -641,6 +641,7 @@ fn spawn_poll(app: AppHandle, d: Arc<Desktop>) {
                 if platform::left_button_down() {
                     if pos != d.inner.lock().unwrap().pos {
                         place(&app, &d, pos);
+                        let _ = win.set_always_on_top(true);
                     }
                 } else {
                     // Released: hand the drop to the async pool, where the
@@ -757,6 +758,7 @@ pub async fn desktop_momo_drag_begin(app: AppHandle) -> Option<(f64, f64)> {
             let origin = win.outer_position().ok()?;
             let grab = (cx - origin.x as f64, cy - origin.y as f64);
             d.inner.lock().unwrap().carry = Some(Carry { grab, from: Source::Desktop });
+            let _ = win.set_always_on_top(true);
             refresh(&app, &d);
         }
         DesktopMode::Layer => {
