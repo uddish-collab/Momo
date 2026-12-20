@@ -25,33 +25,18 @@ interface Speck {
   alpha: number;
 }
 
-interface ShedFlake {
-  x: number;
-  y: number;
-  r: number;
-  vx: number;
-  vy: number;
-  alpha: number;
-  age: number;
-  maxAge: number;
-}
-
 interface BreathPuff {
   x: number;
   y: number;
   r: number;
   vx: number;
   vy: number;
+  rot: number;
+  vr: number;
+  stretch: number;
   alpha: number;
   age: number;
   maxAge: number;
-}
-
-interface PillCushionState {
-  hovered: boolean;
-  wobble: number;
-  wobblePhase: number;
-  slideY: number;
 }
 
 const COL_W = 3;
@@ -110,12 +95,9 @@ function airField(x: number, y: number, t: number): { vx: number; vy: number } {
 export class SnowEffect {
   private canvas: HTMLCanvasElement;
   private cardEl: HTMLElement;
-  private pillsEl: HTMLElement;
   private crystals: Crystal[] = [];
   private specks: Speck[] = [];
-  private shedFlakes: ShedFlake[] = [];
   private breathPuffs: BreathPuff[] = [];
-  private pillStates: PillCushionState[] = [];
   private numCols = 0;
   private baseHills = new Float32Array(0);
   private heightMap = new Float32Array(0);
@@ -131,10 +113,9 @@ export class SnowEffect {
   private breathBurstLeft = 0;
   private breathBurstTimer = 0;
 
-  constructor(canvas: HTMLCanvasElement, cardEl: HTMLElement, pillsEl: HTMLElement) {
+  constructor(canvas: HTMLCanvasElement, cardEl: HTMLElement, _pillsEl: HTMLElement) {
     this.canvas = canvas;
     this.cardEl = cardEl;
-    this.pillsEl = pillsEl;
 
     this.cardEl.addEventListener(
       "mousemove",
@@ -206,19 +187,20 @@ export class SnowEffect {
     for (let i = 0; i < this.numCols; i++) {
       const x = i * COL_W;
       const u = x / Math.max(1, w);
-      const momoMound = Math.exp(-Math.pow((u - 0.10) * 9, 2)) * 9;
-      const pillMound1 = Math.exp(-Math.pow((u - 0.60) * 8, 2)) * 7;
-      const pillMound2 = Math.exp(-Math.pow((u - 0.86) * 7, 2)) * 10;
-      const rolling = Math.sin(x * 0.022) * 3.5 + Math.cos(x * 0.048 + 1.2) * 2.2;
-      this.baseHills[i] = Math.max(4, 7 + rolling + momoMound + pillMound1 + pillMound2);
-      this.heightMap[i] = i < prevHeight.length ? prevHeight[i] : Math.random() * 1.5;
+      const momoMound = Math.exp(-Math.pow((u - 0.09) * 8.5, 2)) * 12;
+      const midMound = Math.exp(-Math.pow((u - 0.36) * 7.5, 2)) * 8;
+      const pillMound1 = Math.exp(-Math.pow((u - 0.62) * 8, 2)) * 9;
+      const pillMound2 = Math.exp(-Math.pow((u - 0.88) * 6.5, 2)) * 12;
+      const rolling = Math.sin(x * 0.019) * 4.2 + Math.cos(x * 0.043 + 1.1) * 2.5;
+      this.baseHills[i] = Math.max(7, 13 + rolling + momoMound + midMound + pillMound1 + pillMound2);
+      this.heightMap[i] = i < prevHeight.length ? prevHeight[i] : 1.5 + Math.random() * 2.2;
     }
     this.terrainReady = true;
   }
 
   private accumulate(col: number, amount: number) {
     if (col < 0 || col >= this.numCols) return;
-    this.heightMap[col] = Math.min(14, this.heightMap[col] + amount);
+    this.heightMap[col] = Math.min(18, this.heightMap[col] + amount);
     if (col > 0 && this.heightMap[col] - this.heightMap[col - 1] > 1.8) {
       const d = (this.heightMap[col] - this.heightMap[col - 1]) * 0.22;
       this.heightMap[col] -= d;
@@ -237,11 +219,12 @@ export class SnowEffect {
 
   private stepPhysics(dt: number, t: number, w: number, h: number, momoPresent: boolean) {
     // Decay cursor wake velocity smoothly
-    const wakeDecay = Math.exp(-dt * 7.5);
+    const wakeDecay = Math.exp(-dt * 5.5);
     this.pointerVx *= wakeDecay;
     this.pointerVy *= wakeDecay;
-    const wakeRadius = 62;
-    const wakeActive = this.pointerActive && (Math.abs(this.pointerVx) > 2 || Math.abs(this.pointerVy) > 2 || true);
+    const wakeRadius = 98;
+    const ptrSpeed = Math.hypot(this.pointerVx, this.pointerVy);
+    const wakeActive = this.pointerActive && (ptrSpeed > 2 || true);
 
     for (const s of this.specks) {
       const air = airField(s.x, s.y, t + s.phase * 0.15);
@@ -253,9 +236,10 @@ export class SnowEffect {
         const dy = s.y - this.pointerY;
         const dist = Math.hypot(dx, dy);
         if (dist < wakeRadius && dist > 0.5) {
-          const falloff = Math.pow(1 - dist / wakeRadius, 2);
-          wakeVx = (dx / dist) * 52 * falloff + this.pointerVx * 0.42 * falloff;
-          wakeVy = (dy / dist) * 40 * falloff + this.pointerVy * 0.42 * falloff;
+          const falloff = Math.pow(1 - dist / wakeRadius, 1.75);
+          const swirlSign = this.pointerVx >= 0 ? 1 : -1;
+          wakeVx = (dx / dist) * 115 * falloff + this.pointerVx * 0.85 * falloff + (-dy / dist) * ptrSpeed * 0.22 * swirlSign * falloff;
+          wakeVy = (dy / dist) * 85 * falloff + this.pointerVy * 0.85 * falloff + (dx / dist) * ptrSpeed * 0.22 * swirlSign * falloff;
         }
       }
       s.x += (s.vx + air.vx * windScale + wakeVx) * dt;
@@ -281,10 +265,11 @@ export class SnowEffect {
         const dy = f.y - this.pointerY;
         const dist = Math.hypot(dx, dy);
         if (dist < wakeRadius && dist > 0.5) {
-          const falloff = Math.pow(1 - dist / wakeRadius, 2);
-          wakeVx = (dx / dist) * 34 * falloff + this.pointerVx * 0.28 * falloff;
-          wakeVy = (dy / dist) * 26 * falloff + this.pointerVy * 0.28 * falloff;
-          wakeSpin = (this.pointerVx * 0.015 - (dx / dist) * 1.2) * falloff;
+          const falloff = Math.pow(1 - dist / wakeRadius, 1.75);
+          const swirlSign = this.pointerVx >= 0 ? 1 : -1;
+          wakeVx = (dx / dist) * 82 * falloff + this.pointerVx * 0.65 * falloff + (-dy / dist) * ptrSpeed * 0.18 * swirlSign * falloff;
+          wakeVy = (dy / dist) * 62 * falloff + this.pointerVy * 0.65 * falloff + (dx / dist) * ptrSpeed * 0.18 * swirlSign * falloff;
+          wakeSpin = (this.pointerVx * 0.024 - (dx / dist) * 2.0) * falloff;
         }
       }
       f.x += (f.vx + air.vx * 0.5 + Math.sin(t * 1.2 + f.phase) * 7 + wakeVx) * dt;
@@ -301,46 +286,32 @@ export class SnowEffect {
       if (f.x < -8) f.x = w + 8;
     }
 
-    // Shed powder flakes from hovered pills
-    for (let i = this.shedFlakes.length - 1; i >= 0; i--) {
-      const sf = this.shedFlakes[i];
-      sf.age += dt;
-      const air = airField(sf.x, sf.y, t);
-      sf.vx += air.vx * 0.45 * dt;
-      sf.x += sf.vx * dt;
-      sf.y += (sf.vy + air.vy * 0.25) * dt;
-      const col = Math.floor(sf.x / COL_W);
-      const surfY = col >= 0 && col < this.numCols ? h - (this.baseHills[col] + this.heightMap[col]) : h;
-      if (sf.y >= surfY) {
-        this.accumulate(col, 0.18);
-        this.shedFlakes.splice(i, 1);
-      } else if (sf.age >= sf.maxAge) {
-        this.shedFlakes.splice(i, 1);
-      }
-    }
-
-    // Cold breath vapor from Momo (warm cozy mist every 4 seconds)
+    // Realistic warm cozy breath vapor plume every 4 seconds
     if (momoPresent) {
       this.nextBreathIn -= dt;
       if (this.nextBreathIn <= 0) {
         this.nextBreathIn = 4.0;
-        this.breathBurstLeft = 5;
+        this.breathBurstLeft = 11;
         this.breathBurstTimer = 0;
       }
       if (this.breathBurstLeft > 0) {
         this.breathBurstTimer -= dt;
         if (this.breathBurstTimer <= 0) {
           this.breathBurstLeft--;
-          this.breathBurstTimer = 0.06;
+          this.breathBurstTimer = 0.036;
+          const progress = 1 - this.breathBurstLeft / 11;
           this.breathPuffs.push({
-            x: 78 + (Math.random() - 0.5) * 3,
-            y: 58 + (Math.random() - 0.5) * 3,
-            r: 3.2 + Math.random() * 1.8,
-            vx: 16 + Math.random() * 10,
-            vy: -11 - Math.random() * 8,
-            alpha: 0.52 + Math.random() * 0.2,
+            x: 75 + Math.random() * 3,
+            y: 55 + (Math.random() - 0.5) * 2.5,
+            r: 2.2 + Math.random() * 1.4,
+            vx: 26 + (1 - progress) * 14 + Math.random() * 8,
+            vy: -9 - Math.random() * 10 - progress * 4,
+            rot: (Math.random() - 0.5) * 0.8,
+            vr: (Math.random() - 0.5) * 1.8,
+            stretch: 1.45 + Math.random() * 0.45,
+            alpha: 0.48 + Math.random() * 0.18,
             age: 0,
-            maxAge: 1.45 + Math.random() * 0.45,
+            maxAge: 1.55 + Math.random() * 0.55,
           });
         }
       }
@@ -352,45 +323,32 @@ export class SnowEffect {
         this.breathPuffs.splice(i, 1);
         continue;
       }
-      const air = airField(bp.x, bp.y, t);
-      bp.x += (bp.vx + air.vx * 0.22) * dt;
-      bp.y += (bp.vy + air.vy * 0.12) * dt;
-      bp.vx *= Math.exp(-dt * 0.9);
-      bp.r += 8.5 * dt;
-    }
-
-    // Pill cushion wobble & smooth slide-off decay
-    for (const ps of this.pillStates) {
-      if (ps.wobble > 0.005) {
-        ps.wobblePhase += dt * 26;
-        ps.wobble *= Math.exp(-dt * 4.5);
-      } else {
-        ps.wobble = 0;
+      const air = airField(bp.x, bp.y, t + bp.rot);
+      let wakeVx = 0;
+      let wakeVy = 0;
+      if (wakeActive) {
+        const dx = bp.x - this.pointerX;
+        const dy = bp.y - this.pointerY;
+        const dist = Math.hypot(dx, dy);
+        if (dist < wakeRadius && dist > 0.5) {
+          const falloff = Math.pow(1 - dist / wakeRadius, 1.75);
+          wakeVx = ((dx / dist) * 55 + this.pointerVx * 0.45) * falloff;
+          wakeVy = ((dy / dist) * 45 + this.pointerVy * 0.45) * falloff;
+        }
       }
-      ps.slideY = Math.max(0, ps.slideY - dt * 1.2);
+      bp.x += (bp.vx + air.vx * 0.32 + wakeVx) * dt;
+      bp.y += (bp.vy + air.vy * 0.18 + wakeVy) * dt;
+      bp.vx *= Math.exp(-dt * 1.45);
+      bp.vy -= 4.5 * dt; // warm buoyancy lifts gently as it slows
+      bp.rot += bp.vr * dt;
+      bp.stretch = Math.max(1.08, bp.stretch - dt * 0.28);
+      bp.r += 7.5 * dt;
     }
 
     // Gentle settling/melting so drifts stay natural
     for (let i = 1; i < this.numCols - 1; i++) {
       this.heightMap[i] = this.heightMap[i] * 0.997 + (this.heightMap[i - 1] + this.heightMap[i + 1]) * 0.0015;
       if (this.heightMap[i] > 1.5) this.heightMap[i] = Math.max(1.5, this.heightMap[i] - 0.14 * dt);
-    }
-  }
-
-  private spawnPillShed(px: number, py: number, pwPill: number) {
-    const count = 14;
-    for (let k = 0; k < count; k++) {
-      const frac = 0.1 + Math.random() * 0.8;
-      this.shedFlakes.push({
-        x: px + pwPill * frac,
-        y: py + 1.5 + Math.random() * 2.5,
-        r: 1.4 + Math.random() * 1.3,
-        vx: (Math.random() - 0.5) * 34,
-        vy: 22 + Math.random() * 22,
-        alpha: 0.85 + Math.random() * 0.15,
-        age: 0,
-        maxAge: 1.5 + Math.random() * 0.6,
-      });
     }
   }
 
@@ -456,88 +414,45 @@ export class SnowEffect {
       drawCrystal(ctx, f.x, f.y, f.r, f.rot, f.alpha);
     }
 
-    // 2b. Warm cozy breath vapor puffs from Momo
+    // 2b. Realistic billowing warm breath vapor plume from Momo
     for (const bp of this.breathPuffs) {
       const lifeFrac = bp.age / bp.maxAge;
-      const fade = lifeFrac < 0.2 ? lifeFrac / 0.2 : Math.pow(1 - (lifeFrac - 0.2) / 0.8, 1.3);
+      const fade = lifeFrac < 0.14 ? lifeFrac / 0.14 : Math.pow(1 - (lifeFrac - 0.14) / 0.86, 1.45);
       const a = bp.alpha * Math.max(0, fade);
       if (a <= 0.005) continue;
-      const g = ctx.createRadialGradient(bp.x, bp.y, 0, bp.x, bp.y, bp.r);
-      g.addColorStop(0, `rgba(255, 246, 232, ${a})`);
-      g.addColorStop(0.55, `rgba(255, 234, 214, ${a * 0.48})`);
-      g.addColorStop(1, "rgba(255, 224, 200, 0)");
+      ctx.save();
+      ctx.translate(bp.x, bp.y);
+      ctx.rotate(bp.rot);
+      ctx.scale(bp.stretch, 1);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, bp.r);
+      g.addColorStop(0, `rgba(255, 248, 236, ${a})`);
+      g.addColorStop(0.45, `rgba(252, 236, 224, ${a * 0.56})`);
+      g.addColorStop(0.78, `rgba(232, 236, 248, ${a * 0.2})`);
+      g.addColorStop(1, "rgba(218, 232, 252, 0)");
       ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(bp.x, bp.y, bp.r, 0, Math.PI * 2);
+      ctx.arc(0, 0, bp.r, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
     }
 
-    // 2c. Shed powder flakes from hovered pills
-    for (const sf of this.shedFlakes) {
-      const fade = Math.max(0, 1 - sf.age / sf.maxAge);
-      const a = sf.alpha * fade;
-      ctx.fillStyle = `rgba(220, 238, 255, ${a * 0.32})`;
-      ctx.beginPath();
-      ctx.arc(sf.x, sf.y, sf.r * 1.9, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = `rgba(255, 255, 255, ${a})`;
-      ctx.beginPath();
-      ctx.arc(sf.x, sf.y, sf.r, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    // 3. Three sculpted powdery snowdrift layers with distinct rolling curves & crisp crests
+    const driftY = (i: number, offsetY: number, scaleH: number, waveAmp: number, waveFreq: number, wavePhase: number) => {
+      const x = i * COL_W;
+      const base = this.baseHills[i] + this.heightMap[i];
+      const undulate = waveAmp ? Math.sin(x * waveFreq + wavePhase) * waveAmp : 0;
+      return h - Math.max(4, base * scaleH + offsetY + undulate);
+    };
 
-    // 3. Crisp powdery snow cushions settled gently on the bottom curve of each pill (Option B: Smooth Slide-Off)
-    const pillEls = this.pillsEl.children;
-    while (this.pillStates.length < pillEls.length) {
-      this.pillStates.push({ hovered: false, wobble: 0, wobblePhase: 0, slideY: 0 });
-    }
-    for (let i = 0; i < pillEls.length; i++) {
-      const pr = pillEls[i].getBoundingClientRect();
-      if (pr.width <= 0) continue;
-      const px = pr.left - rect.left;
-      const py = pr.bottom - rect.top;
-      const pt = pr.top - rect.top;
-      const pwPill = pr.width;
-      const isHovered =
-        this.pointerActive &&
-        this.pointerX >= px &&
-        this.pointerX <= px + pwPill &&
-        this.pointerY >= pt &&
-        this.pointerY <= py;
-      const ps = this.pillStates[i];
-      if (isHovered && !ps.hovered) {
-        ps.wobble = 1;
-        ps.wobblePhase = 0;
-        ps.slideY = 1;
-        this.spawnPillShed(px, py, pwPill);
-      }
-      ps.hovered = isHovered;
-
-      const dy = Math.sin(ps.wobblePhase) * ps.wobble * 1.8 + ps.slideY * 3.5;
-      const alphaScale = Math.max(0.28, 1 - ps.slideY * 0.72);
-      const ledgeGrad = ctx.createLinearGradient(px, py - 1.5 + dy, px, py + 4 + dy);
-      ledgeGrad.addColorStop(0, `rgba(255, 255, 255, ${0.96 * alphaScale})`);
-      ledgeGrad.addColorStop(0.65, `rgba(232, 241, 252, ${0.84 * alphaScale})`);
-      ledgeGrad.addColorStop(1, "rgba(205, 220, 240, 0)");
-      ctx.fillStyle = ledgeGrad;
-      ctx.beginPath();
-      ctx.moveTo(px + 14, py - 0.5 + dy * 0.4);
-      ctx.quadraticCurveTo(px + pwPill * 0.30, py + 3.8 + dy, px + pwPill * 0.52, py + 2.2 - dy * 0.4);
-      ctx.quadraticCurveTo(px + pwPill * 0.76, py + 4.0 + dy, px + pwPill - 14, py - 0.5 + dy * 0.4);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // 4. Two-layer crisp white powdery snowdrift hills along bottom of .card
-    const traceDrift = (offsetY: number, scaleH: number) => {
+    const traceDrift = (offsetY: number, scaleH: number, waveAmp: number, waveFreq: number, wavePhase: number) => {
       ctx.beginPath();
       ctx.moveTo(0, h);
       let prevX = 0;
-      let prevY = h - (this.baseHills[0] + this.heightMap[0]) * scaleH - offsetY;
+      let prevY = driftY(0, offsetY, scaleH, waveAmp, waveFreq, wavePhase);
       ctx.lineTo(prevX, prevY);
       for (let i = 1; i < this.numCols; i++) {
         const x = i * COL_W;
-        const y = h - (this.baseHills[i] + this.heightMap[i]) * scaleH - offsetY;
+        const y = driftY(i, offsetY, scaleH, waveAmp, waveFreq, wavePhase);
         ctx.quadraticCurveTo(prevX, prevY, (prevX + x) / 2, (prevY + y) / 2);
         prevX = x;
         prevY = y;
@@ -547,37 +462,53 @@ export class SnowEffect {
       ctx.closePath();
     };
 
-    traceDrift(3, 0.88);
-    const backGrad = ctx.createLinearGradient(0, h - 28, 0, h);
-    backGrad.addColorStop(0, "rgba(216, 232, 252, 0.78)");
-    backGrad.addColorStop(1, "rgba(176, 200, 232, 0.48)");
+    const strokeCrest = (offsetY: number, scaleH: number, waveAmp: number, waveFreq: number, wavePhase: number, color: string, width: number) => {
+      ctx.beginPath();
+      let px0 = 0;
+      let py0 = driftY(0, offsetY, scaleH, waveAmp, waveFreq, wavePhase);
+      ctx.moveTo(px0, py0);
+      for (let i = 1; i < this.numCols; i++) {
+        const x = i * COL_W;
+        const y = driftY(i, offsetY, scaleH, waveAmp, waveFreq, wavePhase);
+        ctx.quadraticCurveTo(px0, py0, (px0 + x) / 2, (py0 + y) / 2);
+        px0 = x;
+        py0 = y;
+      }
+      ctx.lineTo(w, py0);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.stroke();
+    };
+
+    // Layer A: Distant soft icy-blue snow ridge
+    traceDrift(7, 0.92, 3.8, 0.015, 1.8);
+    const backGrad = ctx.createLinearGradient(0, h - 38, 0, h);
+    backGrad.addColorStop(0, "rgba(202, 224, 250, 0.78)");
+    backGrad.addColorStop(1, "rgba(154, 186, 226, 0.48)");
     ctx.fillStyle = backGrad;
     ctx.fill();
+    strokeCrest(7, 0.92, 3.8, 0.015, 1.8, "rgba(230, 244, 255, 0.65)", 1.0);
 
-    traceDrift(0, 1.0);
-    const hillGrad = ctx.createLinearGradient(0, h - 26, 0, h);
+    // Layer B: Midground sculpted snowbank
+    traceDrift(3, 0.96, 2.8, 0.021, 3.4);
+    const midGrad = ctx.createLinearGradient(0, h - 34, 0, h);
+    midGrad.addColorStop(0, "rgba(238, 246, 255, 0.92)");
+    midGrad.addColorStop(0.6, "rgba(210, 228, 248, 0.85)");
+    midGrad.addColorStop(1, "rgba(182, 206, 236, 0.72)");
+    ctx.fillStyle = midGrad;
+    ctx.fill();
+    strokeCrest(3, 0.96, 2.8, 0.021, 3.4, "rgba(255, 255, 255, 0.82)", 1.15);
+
+    // Layer C: Foreground crisp powdery snowdrift
+    traceDrift(0, 1.0, 0, 0, 0);
+    const hillGrad = ctx.createLinearGradient(0, h - 32, 0, h);
     hillGrad.addColorStop(0, "#ffffff");
     hillGrad.addColorStop(0.28, "#f3f7fe");
-    hillGrad.addColorStop(0.7, "#dce8f7");
-    hillGrad.addColorStop(1, "#c2d4ec");
+    hillGrad.addColorStop(0.68, "#dbe8f7");
+    hillGrad.addColorStop(1, "#bfd3ec");
     ctx.fillStyle = hillGrad;
     ctx.fill();
-
-    // Crisp snow crest highlight (no blur)
-    ctx.beginPath();
-    let px0 = 0;
-    let py0 = h - (this.baseHills[0] + this.heightMap[0]);
-    ctx.moveTo(px0, py0);
-    for (let i = 1; i < this.numCols; i++) {
-      const x = i * COL_W;
-      const y = h - (this.baseHills[i] + this.heightMap[i]);
-      ctx.quadraticCurveTo(px0, py0, (px0 + x) / 2, (py0 + y) / 2);
-      px0 = x;
-      py0 = y;
-    }
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.95)";
-    ctx.lineWidth = 1.25;
-    ctx.stroke();
+    strokeCrest(0, 1.0, 0, 0, 0, "rgba(255, 255, 255, 0.98)", 1.4);
 
     // 5. Subtle translucent icicles along the top inner edge of .card
     for (let i = 0; i < ICICLES.length; i++) {
