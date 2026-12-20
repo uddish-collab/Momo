@@ -120,7 +120,7 @@ function buildOverview(actions: ViewActions): ViewHost {
     el: h("div", { class: "view" }, overviewCard),
     tick(nowMs: number) {
       if (State.settings.weather === "snow" && State.mode === "expanded") {
-        snow.tick(nowMs);
+        snow.tick(nowMs, !State.momoOnDesktop);
         return true;
       }
       snow.clear();
