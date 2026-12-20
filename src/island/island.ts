@@ -933,6 +933,7 @@ export class Island {
       this.clipEl,
       this.botGlow,
       this.botCanvas,
+      h("canvas", { id: "rain-fg-canvas" }),
       this.miniGrid,
       this.countdown,
     );
@@ -1641,6 +1642,12 @@ export class Island {
 
     if (this.lastSyncedView !== State.view) {
       this.lastSyncedView = State.view;
+    }
+    const fgRain = typeof document.getElementById === "function"
+      ? (document.getElementById("rain-fg-canvas") as HTMLCanvasElement | null)
+      : null;
+    if (fgRain && !(expanded && State.view === "overview" && State.settings.weather === "rain")) {
+      fgRain.style.opacity = "0";
     }
 
     const showGrid = State.mode === "compact";

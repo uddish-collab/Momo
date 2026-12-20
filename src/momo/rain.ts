@@ -110,9 +110,13 @@ export class RainEffect {
   private runoffs: UmbrellaRunoff[] = [];
   private ripples: Ripple[] = [];
   private bubbles: Bubble[] = [];
+  private momoBubbles: Bubble[] = [];
   private pellets: Pellet[] = [];
   private seagrass: Seagrass[] = [];
   private nextBubbleIn = 0.7;
+  private nextMomoBubbleIn = 2.0;
+  private momoBurstLeft = 0;
+  private momoBurstTimer = 0;
   private pillWaves: PillWaveState[] = [];
   private fishes: AquaticCreature[] = [
     { x: 115, y: SIM_H - 16, baseY: SIM_H - 16, dir: 1, speed: 18, boost: 0, kind: "axolotl", scale: 1.75, phase: 0.3, puff: 0, jumpState: "swim", jumpT: 0, vy: 0, tilt: 0 },
@@ -232,6 +236,10 @@ export class RainEffect {
 
   clear() {
     this.canvas.style.opacity = "0";
+    const fg = typeof document.getElementById === "function"
+      ? (document.getElementById("rain-fg-canvas") as HTMLCanvasElement | null)
+      : null;
+    if (fg) fg.style.opacity = "0";
     const pillEls = this.pillsEl.children;
     for (let i = 0; i < pillEls.length; i++) {
       const c = pillEls[i].querySelector(".pill-wave-canvas") as HTMLCanvasElement | null;
@@ -284,7 +292,7 @@ export class RainEffect {
     return { windVx, speedScale, activeCount };
   }
 
-  private stepPhysics(dt: number, t: number) {
+  private stepPhysics(dt: number, t: number, momoPresent: boolean) {
     const decay = Math.exp(-dt * 8);
     this.pointerVx *= decay;
     this.pointerVy *= decay;
@@ -390,6 +398,44 @@ export class RainEffect {
       rp.age += dt;
       if (rp.age >= rp.maxAge) {
         this.ripples.splice(i, 1);
+      }
+    }
+
+    // Momo periodic Minecraft bubble bursts every 5 seconds rising from Momo's submerged part
+    if (momoPresent) {
+      this.nextMomoBubbleIn -= dt;
+      if (this.nextMomoBubbleIn <= 0) {
+        this.nextMomoBubbleIn = 5.0;
+        this.momoBurstLeft = 5;
+        this.momoBurstTimer = 0;
+      }
+      if (this.momoBurstLeft > 0) {
+        this.momoBurstTimer -= dt;
+        if (this.momoBurstTimer <= 0) {
+          this.momoBurstLeft--;
+          this.momoBurstTimer = 0.14;
+          if (this.momoBubbles.length < 20) {
+            this.momoBubbles.push({
+              x: 34 + Math.random() * 34,
+              y: 80 + Math.random() * 8,
+              size: Math.random() > 0.4 ? 4 : 3,
+              vy: -20 - Math.random() * 10,
+              phase: Math.random() * Math.PI * 2,
+              alpha: 0.92,
+            });
+          }
+        }
+      }
+    }
+    for (let i = this.momoBubbles.length - 1; i >= 0; i--) {
+      const mb = this.momoBubbles[i];
+      mb.y += mb.vy * dt;
+      mb.x += Math.sin(t * 4.5 + mb.phase) * 8 * dt;
+      if (mb.y <= 34) {
+        mb.alpha -= 1.8 * dt;
+      }
+      if (mb.y <= 22 || mb.alpha <= 0.02) {
+        this.momoBubbles.splice(i, 1);
       }
     }
 
@@ -554,7 +600,7 @@ export class RainEffect {
     }
   }
 
-  tick(nowMs: number) {
+  tick(nowMs: number, momoPresent = true) {
     const rect = this.cardEl.getBoundingClientRect();
     const w = rect.width;
     const h = rect.height;
@@ -571,7 +617,7 @@ export class RainEffect {
 
     if (this.lastMs === 0) {
       this.lastMs = nowMs;
-      this.stepPhysics(0.016, nowMs / 1000);
+      this.stepPhysics(0.016, nowMs / 1000, momoPresent);
     } else {
       const elapsed = Math.min(10, Math.max(0, (nowMs - this.lastMs) / 1000));
       let simT = nowMs / 1000 - elapsed;
@@ -579,7 +625,7 @@ export class RainEffect {
       while (rem > 0) {
         const step = Math.min(0.05, rem);
         simT += step;
-        this.stepPhysics(step, simT);
+        this.stepPhysics(step, simT, momoPresent);
         rem -= step;
       }
       this.lastMs = nowMs;
@@ -740,9 +786,26 @@ export class RainEffect {
       ctx.fill();
     }
 
+    // Draw water, aquatic friends, seagrass, bubbles, pellets, and ripples on the foreground canvas
+    // so main Momo sits cleanly behind the translucent water without making Momo transparent.
+    const fgCanvas = typeof document.getElementById === "function"
+      ? (document.getElementById("rain-fg-canvas") as HTMLCanvasElement | null)
+      : null;
+    const fctx = fgCanvas ? fgCanvas.getContext("2d") : null;
+    const wctx = fctx ?? ctx;
+    if (fgCanvas && fctx) {
+      fgCanvas.style.opacity = "1";
+      if (fgCanvas.width !== pw || fgCanvas.height !== ph) {
+        fgCanvas.width = pw;
+        fgCanvas.height = ph;
+      }
+      fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      fctx.clearRect(0, 0, w, h);
+    }
+
     // 5b. Random Minecraft-style pixelated seagrass & kelp along bottom edge
-    ctx.save();
-    ctx.imageSmoothingEnabled = false;
+    wctx.save();
+    wctx.imageSmoothingEnabled = false;
     for (const sg of this.seagrass) {
       const pSize = sg.pSize;
       const baseX = Math.round(sg.x);
@@ -751,83 +814,97 @@ export class RainEffect {
         const sway = Math.round(Math.sin(t * 1.9 + sg.phase + s * 0.5) * (s * 0.45)) * pSize;
         const sx = baseX + sway;
         const sy = baseY - (s + 1) * pSize * 1.5;
-        ctx.fillStyle = s === sg.segs - 1 ? sg.tipShade : sg.shade;
-        ctx.fillRect(sx, sy, pSize, pSize * 1.5);
+        wctx.fillStyle = s === sg.segs - 1 ? sg.tipShade : sg.shade;
+        wctx.fillRect(sx, sy, pSize, pSize * 1.5);
         if (s > 0 && s < sg.segs - 1 && (s + sg.leafSeed) % 2 === 0) {
           const leafSide = (s + sg.leafSeed) % 4 === 0 ? -pSize : pSize;
-          ctx.fillStyle = sg.tipShade;
-          ctx.fillRect(sx + leafSide, sy, pSize, pSize);
+          wctx.fillStyle = sg.tipShade;
+          wctx.fillRect(sx + leafSide, sy, pSize, pSize);
         }
       }
       if (sg.leftBlade > 0) {
-        ctx.fillStyle = "#24692b";
-        ctx.fillRect(baseX - pSize * 1.4, baseY - pSize * sg.leftBlade * 1.4, pSize, pSize * sg.leftBlade * 1.4);
+        wctx.fillStyle = "#24692b";
+        wctx.fillRect(baseX - pSize * 1.4, baseY - pSize * sg.leftBlade * 1.4, pSize, pSize * sg.leftBlade * 1.4);
       }
       if (sg.rightBlade > 0) {
-        ctx.fillStyle = "#2d7a31";
-        ctx.fillRect(baseX + pSize * 1.4, baseY - pSize * sg.rightBlade * 1.4, pSize, pSize * sg.rightBlade * 1.4);
+        wctx.fillStyle = "#2d7a31";
+        wctx.fillRect(baseX + pSize * 1.4, baseY - pSize * sg.rightBlade * 1.4, pSize, pSize * sg.rightBlade * 1.4);
       }
     }
-    ctx.restore();
+    wctx.restore();
 
     // 5c. Minecraft-style aquatic creatures swimming in the ~34px water
     for (const f of this.fishes) {
-      this.drawFish(ctx, f, t);
+      this.drawFish(wctx, f, t);
     }
 
-    // 5d. Tiny rising air bubbles & floating food pellets
+    // 5d. Tiny rising air bubbles, Momo's 5s bubble bursts & floating food pellets
     for (const b of this.bubbles) {
-      ctx.fillStyle = `rgba(225, 246, 255, ${b.alpha})`;
-      ctx.fillRect(Math.round(b.x), Math.round(b.y), b.size, b.size);
+      wctx.fillStyle = `rgba(225, 246, 255, ${b.alpha})`;
+      wctx.fillRect(Math.round(b.x), Math.round(b.y), b.size, b.size);
+    }
+    for (const mb of this.momoBubbles) {
+      const a = Math.max(0, mb.alpha);
+      const bx = Math.round(mb.x);
+      const by = Math.round(mb.y);
+      const s = Math.round(mb.size);
+      // Iconic Minecraft pixel bubble: cyan tint + crisp rim + white corner glint
+      wctx.fillStyle = `rgba(95, 195, 255, ${a * 0.32})`;
+      wctx.fillRect(bx, by, s, s);
+      wctx.strokeStyle = `rgba(185, 238, 255, ${a * 0.92})`;
+      wctx.lineWidth = 1;
+      wctx.strokeRect(bx + 0.5, by + 0.5, s - 1, s - 1);
+      wctx.fillStyle = `rgba(255, 255, 255, ${a})`;
+      wctx.fillRect(bx + 1, by + 1, 1, 1);
     }
     for (const pel of this.pellets) {
-      ctx.fillStyle = "#e09f3e";
-      ctx.fillRect(Math.round(pel.x - 1), Math.round(pel.y - 1), 3, 2);
-      ctx.fillStyle = "#fff3b0";
-      ctx.fillRect(Math.round(pel.x - 1), Math.round(pel.y - 1), 1, 1);
+      wctx.fillStyle = "#e09f3e";
+      wctx.fillRect(Math.round(pel.x - 1), Math.round(pel.y - 1), 3, 2);
+      wctx.fillStyle = "#fff3b0";
+      wctx.fillRect(Math.round(pel.x - 1), Math.round(pel.y - 1), 1, 1);
     }
 
     // 6. Interactive moving bottom water (~34px deep)
-    ctx.beginPath();
-    ctx.moveTo(0, h);
+    wctx.beginPath();
+    wctx.moveTo(0, h);
     for (let i = 0; i < this.numCols; i++) {
       const x = i * COL_W;
       const ambientWave = Math.sin(x * 0.04 + t * 2.4) * 1.0 + Math.cos(x * 0.07 - t * 1.7) * 0.55;
       const y = WATER_BASE_Y + this.waterH[i] + ambientWave;
-      ctx.lineTo(x, y);
+      wctx.lineTo(x, y);
     }
-    ctx.lineTo(w, h);
-    ctx.closePath();
+    wctx.lineTo(w, h);
+    wctx.closePath();
 
-    const wg = ctx.createLinearGradient(0, WATER_BASE_Y - 3, 0, h);
+    const wg = wctx.createLinearGradient(0, WATER_BASE_Y - 3, 0, h);
     wg.addColorStop(0, "rgba(95, 175, 240, 0.22)");
     wg.addColorStop(0.45, "rgba(55, 125, 200, 0.20)");
     wg.addColorStop(1, "rgba(28, 72, 138, 0.34)");
-    ctx.fillStyle = wg;
-    ctx.fill();
+    wctx.fillStyle = wg;
+    wctx.fill();
 
-    ctx.beginPath();
+    wctx.beginPath();
     for (let i = 0; i < this.numCols; i++) {
       const x = i * COL_W;
       const ambientWave = Math.sin(x * 0.04 + t * 2.4) * 1.0 + Math.cos(x * 0.07 - t * 1.7) * 0.55;
       const y = WATER_BASE_Y + this.waterH[i] + ambientWave;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
+      if (i === 0) wctx.moveTo(x, y);
+      else wctx.lineTo(x, y);
     }
-    ctx.strokeStyle = "rgba(195, 232, 255, 0.55)";
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
+    wctx.strokeStyle = "rgba(195, 232, 255, 0.55)";
+    wctx.lineWidth = 1.1;
+    wctx.stroke();
 
     // Expanding little ripple rings on the bottom water
     for (const rp of this.ripples) {
       const p = rp.age / rp.maxAge;
       const r = rp.r + (rp.maxR - rp.r) * p;
       const a = rp.alpha * (1 - p);
-      ctx.strokeStyle = `rgba(210, 238, 255, ${a})`;
-      ctx.lineWidth = 0.85;
-      ctx.beginPath();
-      ctx.ellipse(rp.x, rp.y, r, r * 0.28, 0, 0, Math.PI * 2);
-      ctx.stroke();
+      wctx.strokeStyle = `rgba(210, 238, 255, ${a})`;
+      wctx.lineWidth = 0.85;
+      wctx.beginPath();
+      wctx.ellipse(rp.x, rp.y, r, r * 0.28, 0, 0, Math.PI * 2);
+      wctx.stroke();
     }
 
     // Water surface glints shimmering on the wave peaks
@@ -836,12 +913,12 @@ export class RainEffect {
       const gCol = Math.min(this.numCols - 1, Math.max(0, Math.floor(gx / COL_W)));
       const gy = WATER_BASE_Y + this.waterH[gCol] + 4 + (g % 3) * 3.5;
       const ga = 0.14 + 0.14 * Math.sin(t * 2.5 + g * 1.7);
-      ctx.strokeStyle = `rgba(210, 240, 255, ${ga})`;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(gx - 8, gy);
-      ctx.lineTo(gx + 8, gy);
-      ctx.stroke();
+      wctx.strokeStyle = `rgba(210, 240, 255, ${ga})`;
+      wctx.lineWidth = 1;
+      wctx.beginPath();
+      wctx.moveTo(gx - 8, gy);
+      wctx.lineTo(gx + 8, gy);
+      wctx.stroke();
     }
   }
 

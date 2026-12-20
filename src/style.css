@@ -99,6 +99,19 @@ body {
   transition: opacity 0.25s ease;
 }
 
+#rain-fg-canvas {
+  position: absolute;
+  left: 12px;
+  top: 42px;
+  width: 620px;
+  height: 108px;
+  border-radius: 20px;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
 #bot-canvas,
 #greeting-canvas {
   position: absolute;

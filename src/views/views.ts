@@ -122,9 +122,10 @@ function buildOverview(actions: ViewActions): ViewHost {
   return {
     el: h("div", { class: "view" }, overviewCard),
     tick(nowMs: number) {
-      const isRain = State.mode === "expanded" && State.settings.weather === "rain";
+      const inOverview = State.mode === "expanded" && State.view === "overview";
+      const isRain = inOverview && State.settings.weather === "rain";
       overviewCard.classList.toggle("rain-biome", isRain);
-      if (State.mode === "expanded") {
+      if (inOverview) {
         if (State.settings.weather === "snow") {
           rain.clear();
           snow.tick(nowMs, !State.momoOnDesktop);
@@ -132,7 +133,7 @@ function buildOverview(actions: ViewActions): ViewHost {
         }
         if (isRain) {
           snow.clear();
-          rain.tick(nowMs);
+          rain.tick(nowMs, !State.momoOnDesktop);
           State.rainFishX = rain.getWatchTarget().x;
           return true;
         }
