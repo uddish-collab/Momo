@@ -158,6 +158,7 @@ export class SakuraEffect {
   private pointerVx = 0;
   private pointerVy = 0;
   private pointerActive = false;
+  private pointerOnPill = false;
   private lastPointerMs = 0;
   private swirlCooldown = 0;
 
@@ -286,6 +287,8 @@ export class SakuraEffect {
     this.cardEl.addEventListener(
       "mousemove",
       (e: MouseEvent) => {
+        const target = e.target as HTMLElement | null;
+        this.pointerOnPill = Boolean(target?.closest(".pill"));
         const rect = this.cardEl.getBoundingClientRect();
         const nx = e.clientX - rect.left;
         const ny = e.clientY - rect.top;
@@ -296,7 +299,7 @@ export class SakuraEffect {
           const rawVy = Math.max(-240, Math.min(240, (ny - this.pointerY) / dt));
           this.pointerVx = this.pointerVx * 0.5 + rawVx * 0.5;
           this.pointerVy = this.pointerVy * 0.5 + rawVy * 0.5;
-          if (this.swirlCooldown <= 0 && Math.hypot(this.pointerVx, this.pointerVy) > 16 && this.swirls.length < 8) {
+          if (!this.pointerOnPill && this.swirlCooldown <= 0 && Math.hypot(this.pointerVx, this.pointerVy) > 16 && this.swirls.length < 8) {
             this.swirlCooldown = 0.18;
             this.swirls.push({
               x: nx + (Math.random() - 0.5) * 16,
@@ -320,6 +323,7 @@ export class SakuraEffect {
       "mouseleave",
       () => {
         this.pointerActive = false;
+        this.pointerOnPill = false;
         this.lastPointerMs = 0;
       },
       { passive: true },
@@ -399,7 +403,7 @@ export class SakuraEffect {
     this.pointerVx *= Math.exp(-dt * 5.5);
     this.pointerVy *= Math.exp(-dt * 5.5);
     const cursorSpeed = Math.hypot(this.pointerVx, this.pointerVy);
-    const swirling = this.pointerActive && cursorSpeed > 10;
+    const swirling = this.pointerActive && !this.pointerOnPill && cursorSpeed > 10;
 
     for (let i = this.swirls.length - 1; i >= 0; i--) {
       this.swirls[i].age += dt;
