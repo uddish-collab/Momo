@@ -18,7 +18,7 @@ import {
 } from "../core/shortcuts";
 import { BotEngine, hexToRGB } from "../momo/engine";
 import { Greeting } from "../momo/greeting";
-import { createMiniBot, pruneMiniBots, syncMiniBotStates, tickMiniBots } from "../momo/minibots";
+import { createMiniBot, miniBotCount, pruneMiniBots, syncMiniBotStates, tickMiniBots } from "../momo/minibots";
 import { SeasonCache, parseOutfit } from "../momo/wardrobe";
 import { buildHeader, buildViews, type ViewActions, type ViewHost } from "../views/views";
 import { h, clear, svg } from "../views/dom";
@@ -1460,7 +1460,7 @@ export class Island {
       ? settling
       : settling ||
         !this.botCx.settled || !this.botCy.settled || !this.botSize.settled ||
-        greetingActive || this.engine.busy || viewAnimating;
+        greetingActive || this.engine.busy || viewAnimating || miniBotCount() > 0;
 
     if (busy) {
       requestAnimationFrame(this.frame);

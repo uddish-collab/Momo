@@ -2,8 +2,9 @@
 
 import { h, svg, clear } from "./dom";
 import { ICONS } from "./icons";
-import { State } from "../core/state";
+import { State, type AgentTask } from "../core/state";
 import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
+import { createMiniBot, pruneMiniBots } from "../momo/minibots";
 import { buildWardrobe } from "./wardrobe";
 import type { Outfit, OutfitSelection } from "../momo/wardrobe";
 import { t, tl } from "../i18n/i18n";
@@ -87,17 +88,80 @@ export function buildHeader(actions: ViewActions): ViewHost {
 
 // ── Overview ──────────────────────────────────────────────────────────────────
 
-function buildOverview(): ViewHost {
+function buildOverview(actions: ViewActions): ViewHost {
+  const focusTitle = h("div", { class: "title", text: "Momo" });
+  const titleWrap = h(
+    "div",
+    { style: "flex:1;min-width:0;display:flex;align-items:center;justify-content:center" },
+    focusTitle,
+  );
+  const pills = h("div", {
+    class: "pills",
+    style: "width:310px;flex:0 0 auto;height:auto;grid-auto-rows:34px;gap:6px;padding:0",
+  });
   const body = h(
     "div",
-    { class: "stack", style: "padding:0 18px 0 118px;flex-direction:row;align-items:center;gap:16px" },
-    h(
-      "div",
-      { style: "display:flex;flex-direction:column;gap:5px" },
-      h("div", { class: "title", text: "Momo" }),
-    ),
+    {
+      class: "stack",
+      style: "padding:0 16px 0 108px;flex-direction:row;align-items:center;justify-content:space-between;gap:12px",
+    },
+    titleWrap,
+    pills,
   );
-  return { el: h("div", { class: "view" }, card(null, body)), sync() {} };
+
+  let pillIds = "";
+  let lastFocus: string | null = null;
+
+  return {
+    el: h("div", { class: "view" }, card(null, body)),
+    sync() {
+      const list = State.tasks.slice(0, 4);
+      const pillKey = list.map((x) => `${x.id}:${x.color}:${x.pillBadge ?? ""}`).join("|");
+      if (pillKey !== pillIds) {
+        pillIds = pillKey;
+        clear(pills);
+        for (const item of list) pills.append(buildPill(item, actions));
+        pruneMiniBots();
+      }
+
+      const focus = State.focusTask;
+      const focusKey = focus ? `${focus.id}:${focus.name}` : "Momo";
+      if (focusKey !== lastFocus) {
+        lastFocus = focusKey;
+        focusTitle.textContent = focus?.name ?? "Momo";
+      }
+    },
+  };
+}
+
+function buildPill(task: AgentTask, actions: ViewActions): HTMLElement {
+  const canvas = createMiniBot(task, 26);
+  const lbl = h("span", { class: "lbl", style: "left:34px;right:10px;padding:0;font-size:11px", text: task.name });
+  const pill = h(
+    "div",
+    { class: "pill", style: "height:34px", onclick: () => actions.setFocus(task.id) },
+    canvas,
+    lbl,
+  );
+  pill.style.borderColor = "transparent";
+  pill.addEventListener("mouseenter", () => {
+    pill.style.borderColor = `${task.color}80`;
+    pill.style.boxShadow = `0 0 8px ${task.color}33`;
+  });
+  pill.addEventListener("mouseleave", () => {
+    pill.style.borderColor = "transparent";
+    pill.style.boxShadow = "";
+  });
+
+  if (task.pillBadge) {
+    const colors = { approval: "#F5A524", finished: "#22C55E", error: "#F4505E" } as const;
+    const icons = { approval: ICONS.bang, finished: ICONS.check, error: ICONS.xmark } as const;
+    const inner = h("i", { style: `background:${colors[task.pillBadge]}` }, svg(icons[task.pillBadge], 6, { stroke: task.pillBadge === "finished" ? 3 : 0 }));
+    const badge = h("div", { class: "pill-badge" }, inner);
+    badge.style.boxShadow = `0 0 4px ${colors[task.pillBadge]}99`;
+    pill.append(badge);
+  }
+  return pill;
 }
 // ── Empty ─────────────────────────────────────────────────────────────────────
 
@@ -180,7 +244,7 @@ export function buildViews(
   actions: ViewActions,
 ): Map<IslandViewName, ViewHost> {
   const map = new Map<IslandViewName, ViewHost>();
-  map.set("overview", buildOverview());
+  map.set("overview", buildOverview(actions));
   map.set("empty", buildEmpty());
   map.set("confused", buildConfused());
   map.set("settings", buildSettings(actions));

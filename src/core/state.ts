@@ -181,12 +181,57 @@ export const MAX_DIFFS_PER_PILL = 50;
 /** A pill's diffs are forgotten after an hour without a new one, as on macOS. */
 export const DIFF_TTL_MS = 3_600_000;
 
+export function createDefaultPills(): AgentTask[] {
+  return [
+    {
+      id: "momo",
+      name: "Momo",
+      color: "#F5F6F8",
+      state: "idle",
+      stepIndex: 0,
+      steps: [],
+      source: "agent",
+      isIntegration: false,
+    },
+    {
+      id: "pill1",
+      name: "pill1",
+      color: "#38BDF8",
+      state: "idle",
+      stepIndex: 0,
+      steps: [],
+      source: "agent",
+      isIntegration: true,
+    },
+    {
+      id: "pill2",
+      name: "pill2",
+      color: "#4ADE80",
+      state: "idle",
+      stepIndex: 0,
+      steps: [],
+      source: "agent",
+      isIntegration: true,
+    },
+    {
+      id: "pill3",
+      name: "pill3",
+      color: "#F4505E",
+      state: "idle",
+      stepIndex: 0,
+      steps: [],
+      source: "agent",
+      isIntegration: true,
+    },
+  ];
+}
+
 class AppState {
   mode: IslandMode = "hidden";
   view: IslandViewName = "overview";
 
-  tasks: AgentTask[] = [];
-  focusId: string | null = null;
+  tasks: AgentTask[] = createDefaultPills();
+  focusId: string | null = "momo";
 
   stateOverride: BotStateName | null = null;
 
@@ -386,8 +431,8 @@ class AppState {
   }
 
   loadIntegrationTasks() {
-    this.tasks = [];
-    this.focusId = null;
+    this.tasks = createDefaultPills();
+    this.focusId = this.tasks[0]?.id ?? null;
     this.notify();
   }
 
