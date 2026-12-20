@@ -117,6 +117,8 @@ export class RainEffect {
   private nextMomoBubbleIn = 2.0;
   private momoBurstLeft = 0;
   private momoBurstTimer = 0;
+  private watchFishIdx = Math.floor(Math.random() * 5);
+  private nextWatchSwitchIn = 4.2;
   private pillWaves: PillWaveState[] = [];
   private fishes: AquaticCreature[] = [
     { x: 115, y: SIM_H - 16, baseY: SIM_H - 16, dir: 1, speed: 18, boost: 0, kind: "axolotl", scale: 1.75, phase: 0.3, puff: 0, jumpState: "swim", jumpT: 0, vy: 0, tilt: 0 },
@@ -228,9 +230,9 @@ export class RainEffect {
     }
   }
 
-  /** Target look point (in .card coordinates) for Momo to casually watch the axolotl/fishes. */
+  /** Target look point (in .card coordinates) for Momo to randomly watch aquatic creatures. */
   getWatchTarget(): { x: number; y: number } {
-    const f = this.fishes[0];
+    const f = this.fishes[this.watchFishIdx] ?? this.fishes[0];
     return { x: f.x, y: f.y };
   }
 
@@ -401,27 +403,27 @@ export class RainEffect {
       }
     }
 
-    // Momo periodic Minecraft bubble bursts every 5 seconds rising from Momo's submerged part
+    // Momo periodic Minecraft bubble bursts every 5 seconds streaming out from Momo's right-side mouth
     if (momoPresent) {
       this.nextMomoBubbleIn -= dt;
       if (this.nextMomoBubbleIn <= 0) {
         this.nextMomoBubbleIn = 5.0;
-        this.momoBurstLeft = 5;
+        this.momoBurstLeft = 6;
         this.momoBurstTimer = 0;
       }
       if (this.momoBurstLeft > 0) {
         this.momoBurstTimer -= dt;
         if (this.momoBurstTimer <= 0) {
           this.momoBurstLeft--;
-          this.momoBurstTimer = 0.14;
-          if (this.momoBubbles.length < 20) {
+          this.momoBurstTimer = 0.13;
+          if (this.momoBubbles.length < 24) {
             this.momoBubbles.push({
-              x: 34 + Math.random() * 34,
-              y: 80 + Math.random() * 8,
-              size: Math.random() > 0.4 ? 4 : 3,
-              vy: -20 - Math.random() * 10,
+              x: 72 + Math.random() * 6,
+              y: 52 + Math.random() * 5,
+              size: 6 + Math.floor(Math.random() * 5),
+              vy: -22 - Math.random() * 10,
               phase: Math.random() * Math.PI * 2,
-              alpha: 0.92,
+              alpha: 0.98,
             });
           }
         }
@@ -430,11 +432,11 @@ export class RainEffect {
     for (let i = this.momoBubbles.length - 1; i >= 0; i--) {
       const mb = this.momoBubbles[i];
       mb.y += mb.vy * dt;
-      mb.x += Math.sin(t * 4.5 + mb.phase) * 8 * dt;
-      if (mb.y <= 34) {
-        mb.alpha -= 1.8 * dt;
+      mb.x += (9 + Math.sin(t * 4.5 + mb.phase) * 10) * dt;
+      if (mb.y <= 18) {
+        mb.alpha -= 2.2 * dt;
       }
-      if (mb.y <= 22 || mb.alpha <= 0.02) {
+      if (mb.y <= 8 || mb.alpha <= 0.02) {
         this.momoBubbles.splice(i, 1);
       }
     }
@@ -495,6 +497,16 @@ export class RainEffect {
       pw.level += ((pw.hovered ? 0.46 : 0) - pw.level) * Math.min(1, dt * (pw.hovered ? 6.5 : 4.0));
       pw.surge *= Math.exp(-dt * 2.4);
       pw.phase += dt * (pw.hovered ? 7.5 : 4.0);
+    }
+
+    this.nextWatchSwitchIn -= dt;
+    if (this.nextWatchSwitchIn <= 0 && this.fishes.length > 1) {
+      this.nextWatchSwitchIn = 3.5 + Math.random() * 3.0;
+      let nextIdx = Math.floor(Math.random() * this.fishes.length);
+      if (nextIdx === this.watchFishIdx) {
+        nextIdx = (nextIdx + 1) % this.fishes.length;
+      }
+      this.watchFishIdx = nextIdx;
     }
 
     // Update Minecraft aquatic creatures in the ~34px water
@@ -848,14 +860,14 @@ export class RainEffect {
       const bx = Math.round(mb.x);
       const by = Math.round(mb.y);
       const s = Math.round(mb.size);
-      // Iconic Minecraft pixel bubble: cyan tint + crisp rim + white corner glint
-      wctx.fillStyle = `rgba(95, 195, 255, ${a * 0.32})`;
+      // Iconic Minecraft pixel bubble: vivid cyan fill + crisp rim + 2x2 white corner glint
+      wctx.fillStyle = `rgba(95, 200, 255, ${a * 0.45})`;
       wctx.fillRect(bx, by, s, s);
-      wctx.strokeStyle = `rgba(185, 238, 255, ${a * 0.92})`;
-      wctx.lineWidth = 1;
+      wctx.strokeStyle = `rgba(205, 245, 255, ${a * 0.96})`;
+      wctx.lineWidth = 1.25;
       wctx.strokeRect(bx + 0.5, by + 0.5, s - 1, s - 1);
       wctx.fillStyle = `rgba(255, 255, 255, ${a})`;
-      wctx.fillRect(bx + 1, by + 1, 1, 1);
+      wctx.fillRect(bx + 2, by + 2, s >= 8 ? 2 : 1, s >= 8 ? 2 : 1);
     }
     for (const pel of this.pellets) {
       wctx.fillStyle = "#e09f3e";

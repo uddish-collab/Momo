@@ -141,7 +141,9 @@ function buildOverview(actions: ViewActions): ViewHost {
           snow.clear();
           sakura.clear();
           rain.tick(nowMs, !State.momoOnDesktop);
-          State.rainFishX = rain.getWatchTarget().x;
+          const watch = rain.getWatchTarget();
+          State.rainFishX = watch.x;
+          State.rainFishY = watch.y;
           return true;
         }
         if (isSakura) {

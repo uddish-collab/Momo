@@ -1559,8 +1559,10 @@ export class Island {
         this.engine.lookX = this.lookX();
         this.engine.lookY = this.lookY();
       } else {
-        this.engine.lookX = Math.tanh((State.rainFishX - 46) / 180);
-        this.engine.lookY = -0.55; // casually watching the fishes in the water below
+        const dx = State.rainFishX - this.botCx.value;
+        const dy = State.rainFishY - this.botCy.value;
+        this.engine.lookX = Math.max(-1, Math.min(1, Math.atan2(dx, 200) / 0.62));
+        this.engine.lookY = Math.max(-1, Math.min(1, -Math.atan2(dy, 52) / 0.5));
       }
     } else {
       this.engine.lookX = this.lookX();
