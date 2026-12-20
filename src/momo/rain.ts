@@ -133,6 +133,25 @@ export class RainEffect {
   private lastMs = 0;
   private nextGlowIn = 14;
   private skyGlow = 0;
+  private fbmCloudSprite: HTMLCanvasElement | null = null;
+  private cloudScroll = 0;
+  private cloudFlash = 0;
+  private cloudFlashX = 200;
+  private cloudFlashGold = false;
+  private cloudBolts: {
+    kind: "crawler" | "downward" | "distant" | "twin" | "sheet";
+    pts: { x: number; y: number }[];
+    pts2?: { x: number; y: number }[];
+    forks: { x: number; y: number }[][];
+    coreColor: string;
+    glowColor: string;
+    intensity: number;
+    coreWidth: number;
+    glowWidth: number;
+    age: number;
+    maxAge: number;
+  }[] = [];
+  private nextThunderIn = 0.6;
   private pointerX = -999;
   private pointerY = -999;
   private pointerVx = 0;
@@ -403,6 +422,161 @@ export class RainEffect {
       }
     }
 
+    // Drifting Volumetric FBM storm clouds & varied lightning types inside the clouds
+    this.cloudScroll = (this.cloudScroll + 4.2 * dt) % SIM_W;
+    this.cloudFlash *= Math.exp(-dt * 8.5);
+    this.nextThunderIn -= dt;
+    if (this.nextThunderIn <= 0) {
+      this.nextThunderIn = 0.6 + Math.random() * 0.95;
+
+      const paletteRoll = Math.random();
+      const palette =
+        paletteRoll < 0.32
+          ? { core: "244, 250, 255", glow: "120, 198, 255", goldFlash: false } // electric cyan-blue
+          : paletteRoll < 0.60
+            ? { core: "255, 246, 205", glow: "255, 192, 58", goldFlash: true } // golden-yellow
+            : paletteRoll < 0.82
+              ? { core: "242, 236, 255", glow: "178, 145, 255", goldFlash: false } // storm violet-indigo
+              : { core: "255, 234, 195", glow: "255, 152, 68", goldFlash: true }; // warm copper-amber
+
+      const kindRoll = Math.random();
+      const kind: "crawler" | "downward" | "distant" | "twin" | "sheet" =
+        kindRoll < 0.24
+          ? "crawler"
+          : kindRoll < 0.46
+            ? "downward"
+            : kindRoll < 0.66
+              ? "distant"
+              : kindRoll < 0.84
+                ? "twin"
+                : "sheet";
+
+      const intensity =
+        kind === "distant"
+          ? 0.28 + Math.random() * 0.24
+          : kind === "sheet"
+            ? 0.35 + Math.random() * 0.3
+            : 0.65 + Math.random() * 0.35;
+
+      const dir = Math.random() < 0.5 ? 1 : -1;
+      const bx = 40 + Math.random() * (SIM_W - 80);
+      const by = 3 + Math.random() * 9;
+
+      this.cloudFlash = Math.min(1.25, this.cloudFlash + (0.45 + intensity * 0.7));
+      this.cloudFlashX = Math.max(30, Math.min(SIM_W - 30, bx + dir * 28));
+      this.cloudFlashGold = palette.goldFlash;
+
+      const subdivideBolt = (
+        x1: number,
+        y1: number,
+        x2: number,
+        y2: number,
+        disp: number,
+        iters: number,
+        maxY = 28,
+      ): { x: number; y: number }[] => {
+        let arr = [{ x: x1, y: y1 }, { x: x2, y: y2 }];
+        let d = disp;
+        for (let it = 0; it < iters; it++) {
+          const next: { x: number; y: number }[] = [arr[0]];
+          for (let i = 0; i < arr.length - 1; i++) {
+            const p0 = arr[i];
+            const p1 = arr[i + 1];
+            const mx = (p0.x + p1.x) * 0.5 + (Math.random() - 0.5) * d * 0.65;
+            const my = Math.max(1.5, Math.min(maxY, (p0.y + p1.y) * 0.5 + (Math.random() - 0.5) * d));
+            next.push({ x: mx, y: my }, p1);
+          }
+          arr = next;
+          d *= 0.56;
+        }
+        return arr;
+      };
+
+      let pts: { x: number; y: number }[] = [];
+      let pts2: { x: number; y: number }[] | undefined;
+      const forks: { x: number; y: number }[][] = [];
+      let coreWidth = 0.75;
+      let glowWidth = 2.3;
+      let maxAge = 0.32 + Math.random() * 0.14;
+
+      if (kind === "crawler") {
+        const spanX = 95 + Math.random() * 75;
+        const ex = Math.max(12, Math.min(SIM_W - 12, bx + dir * spanX));
+        const ey = Math.max(3, Math.min(22, by + (Math.random() - 0.4) * 10));
+        pts = subdivideBolt(bx, by, ex, ey, 9.5, 4);
+        const fCount = 3 + (Math.random() < 0.5 ? 1 : 0);
+        for (let f = 0; f < fCount; f++) {
+          const fp = pts[Math.floor((0.15 + f * 0.22) * (pts.length - 1))];
+          const fx = fp.x + dir * (14 + Math.random() * 22);
+          const fy = Math.max(2, Math.min(27, fp.y + (Math.random() - 0.25) * 11));
+          forks.push(subdivideBolt(fp.x, fp.y, fx, fy, 4.8, 3));
+        }
+        coreWidth = 0.82;
+        glowWidth = 2.5;
+      } else if (kind === "downward") {
+        const ex = bx + dir * (14 + Math.random() * 28);
+        const ey = 36 + Math.random() * 22;
+        pts = subdivideBolt(bx, by, ex, ey, 11, 4, 62);
+        for (let f = 0; f < 2; f++) {
+          const fp = pts[Math.floor((0.28 + f * 0.3) * (pts.length - 1))];
+          const fx = fp.x + (Math.random() < 0.5 ? -1 : 1) * (12 + Math.random() * 18);
+          const fy = Math.min(64, fp.y + 10 + Math.random() * 12);
+          forks.push(subdivideBolt(fp.x, fp.y, fx, fy, 5.5, 3, 64));
+        }
+        coreWidth = 0.9;
+        glowWidth = 2.8;
+        maxAge = 0.26 + Math.random() * 0.1;
+      } else if (kind === "distant") {
+        const ex = Math.max(12, Math.min(SIM_W - 12, bx + dir * (45 + Math.random() * 55)));
+        const ey = Math.max(3, Math.min(19, by + (Math.random() - 0.5) * 8));
+        pts = subdivideBolt(bx, by, ex, ey, 6.5, 3);
+        const fp = pts[Math.floor(pts.length * 0.5)];
+        forks.push(subdivideBolt(fp.x, fp.y, fp.x + dir * 14, Math.min(24, fp.y + 6), 3.5, 2));
+        coreWidth = 0.45;
+        glowWidth = 1.6;
+        maxAge = 0.22 + Math.random() * 0.12;
+      } else if (kind === "twin") {
+        const ex = Math.max(12, Math.min(SIM_W - 12, bx + dir * (55 + Math.random() * 45)));
+        const ey = Math.max(4, Math.min(21, by + (Math.random() - 0.5) * 8));
+        pts = subdivideBolt(bx, by, ex, ey, 8.5, 4);
+        pts2 = subdivideBolt(bx + dir * 6, by + 4, ex - dir * 5, Math.min(24, ey + 5), 7.5, 3);
+        const fp = pts[Math.floor(pts.length * 0.45)];
+        forks.push(subdivideBolt(fp.x, fp.y, fp.x + dir * 16, Math.min(26, fp.y + 7), 4.2, 3));
+        coreWidth = 0.68;
+        glowWidth = 2.1;
+      } else {
+        // "sheet": faint embedded ember wisp inside a wider sheet flash
+        const ex = Math.max(12, Math.min(SIM_W - 12, bx + dir * (28 + Math.random() * 32)));
+        pts = subdivideBolt(bx, by + 2, ex, by + 5, 5.0, 3);
+        coreWidth = 0.35;
+        glowWidth = 3.2;
+        maxAge = 0.38 + Math.random() * 0.12;
+      }
+
+      if (this.cloudBolts.length < 5) {
+        this.cloudBolts.push({
+          kind,
+          pts,
+          pts2,
+          forks,
+          coreColor: palette.core,
+          glowColor: palette.glow,
+          intensity,
+          coreWidth,
+          glowWidth,
+          age: 0,
+          maxAge,
+        });
+      }
+    }
+    for (let i = this.cloudBolts.length - 1; i >= 0; i--) {
+      const cb = this.cloudBolts[i];
+      cb.age += dt;
+      if (cb.age >= cb.maxAge) {
+        this.cloudBolts.splice(i, 1);
+      }
+    }
+
     // Momo periodic Minecraft bubble bursts every 5 seconds streaming out from Momo's right-side mouth
     if (momoPresent) {
       this.nextMomoBubbleIn -= dt;
@@ -651,11 +825,164 @@ export class RainEffect {
 
     // 1. Subtle rainy twilight wash + rare soft sky glow
     const tw = ctx.createLinearGradient(0, 0, 0, h);
-    tw.addColorStop(0, `rgba(70, 108, 160, ${0.15 + this.skyGlow * 0.14})`);
-    tw.addColorStop(0.6, `rgba(38, 62, 100, ${0.05 + this.skyGlow * 0.08})`);
+    tw.addColorStop(0, `rgba(42, 64, 102, ${0.24 + this.skyGlow * 0.14})`);
+    tw.addColorStop(0.55, `rgba(34, 54, 88, ${0.07 + this.skyGlow * 0.08})`);
     tw.addColorStop(1, "rgba(18, 30, 48, 0.18)");
     ctx.fillStyle = tw;
     ctx.fillRect(0, 0, w, h);
+
+    // 1b. Volumetric FBM Storm Clouds (Option A) along the top edge
+    if (!this.fbmCloudSprite) {
+      const cw = SIM_W;
+      const ch = 38;
+      const c = document.createElement("canvas");
+      c.width = cw;
+      c.height = ch;
+      const g = c.getContext("2d");
+      if (g) {
+        const hash2 = (ix: number, iy: number, periodX: number) => {
+          const x = ((ix % periodX) + periodX) % periodX;
+          const n = Math.sin(x * 127.1 + iy * 311.7) * 43758.5453123;
+          return n - Math.floor(n);
+        };
+        const smoothNoise = (x: number, y: number, periodX: number) => {
+          const ix = Math.floor(x);
+          const iy = Math.floor(y);
+          const fx = x - ix;
+          const fy = y - iy;
+          const ux = fx * fx * (3 - 2 * fx);
+          const uy = fy * fy * (3 - 2 * fy);
+          const a = hash2(ix, iy, periodX);
+          const b = hash2(ix + 1, iy, periodX);
+          const c0 = hash2(ix, iy + 1, periodX);
+          const d0 = hash2(ix + 1, iy + 1, periodX);
+          return a + (b - a) * ux + (c0 - a) * uy + (a - b - c0 + d0) * ux * uy;
+        };
+        const fbm = (x: number, y: number, periodX: number, octaves: number) => {
+          let val = 0;
+          let amp = 0.5;
+          let freq = 1;
+          let p = periodX;
+          for (let o = 0; o < octaves; o++) {
+            val += amp * smoothNoise(x * freq, y * freq, p);
+            freq *= 2;
+            p *= 2;
+            amp *= 0.5;
+          }
+          return val;
+        };
+        const img = g.createImageData(cw, ch);
+        const data = img.data;
+        const period = 10;
+        for (let y = 0; y < ch; y++) {
+          const v = y / ch;
+          const falloff = 1 - Math.pow(v, 1.35);
+          const alphaFade = 1 - Math.pow(v, 2.2);
+          for (let x = 0; x < cw; x++) {
+            const u = x / cw;
+            const n = fbm(u * period, v * 2.6 + 1.2, period, 5);
+            const n2 = fbm(u * period * 1.5 + 3, v * 3.2 + 7.1, 15, 4);
+            const density = Math.max(0, Math.min(1, (n * 0.72 + n2 * 0.28 + falloff * 0.62 - 0.56) * 2.4));
+            const light = Math.max(0, Math.min(1, (n2 * 0.8 + (1 - v) * 0.25 - 0.35) * 1.6));
+            const idx = (y * cw + x) * 4;
+            data[idx] = Math.round(18 + light * 48);
+            data[idx + 1] = Math.round(25 + light * 62);
+            data[idx + 2] = Math.round(42 + light * 86);
+            data[idx + 3] = Math.round(density * 232 * alphaFade);
+          }
+        }
+        g.putImageData(img, 0, 0);
+      }
+      this.fbmCloudSprite = c;
+    }
+
+    if (this.fbmCloudSprite) {
+      ctx.drawImage(this.fbmCloudSprite, this.cloudScroll, 0);
+      ctx.drawImage(this.fbmCloudSprite, this.cloudScroll - SIM_W, 0);
+    }
+
+    if (this.cloudFlash > 0.02) {
+      const fg = ctx.createRadialGradient(this.cloudFlashX, 11, 2, this.cloudFlashX, 12, 75);
+      fg.addColorStop(
+        0,
+        this.cloudFlashGold
+          ? `rgba(255, 224, 115, ${0.42 * this.cloudFlash})`
+          : `rgba(175, 220, 255, ${0.42 * this.cloudFlash})`,
+      );
+      fg.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = fg;
+      ctx.fillRect(0, 0, w, 38);
+    }
+
+    // Varied lightning structures (crawler, downward, distant, twin, sheet) with differing opacities & lighting
+    for (const cb of this.cloudBolts) {
+      const lf = cb.age / cb.maxAge;
+      const flicker =
+        cb.kind === "sheet" || cb.kind === "distant"
+          ? Math.sin(lf * Math.PI)
+          : lf < 0.16
+            ? 1.0
+            : lf < 0.28
+              ? 0.22
+              : lf < 0.48
+                ? 0.94
+                : lf < 0.60
+                  ? 0.32
+                  : lf < 0.72
+                    ? 0.76
+                    : Math.max(0, 1 - (lf - 0.72) / 0.28);
+      const eff = flicker * cb.intensity;
+      if (eff <= 0.02 || cb.pts.length < 2) continue;
+
+      const tracePoly = (arr: { x: number; y: number }[]) => {
+        ctx.beginPath();
+        ctx.moveTo(arr[0].x, arr[0].y);
+        for (let i = 1; i < arr.length; i++) {
+          ctx.lineTo(arr[i].x, arr[i].y);
+        }
+      };
+
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+
+      // 1. Colored electric plasma halo
+      ctx.strokeStyle = `rgba(${cb.glowColor}, ${0.58 * eff})`;
+      ctx.shadowColor = `rgba(${cb.glowColor}, ${0.95 * eff})`;
+      ctx.shadowBlur = cb.kind === "distant" ? 6 : cb.kind === "sheet" ? 16 : 11;
+      ctx.lineWidth = cb.glowWidth;
+      tracePoly(cb.pts);
+      ctx.stroke();
+      if (cb.pts2) {
+        tracePoly(cb.pts2);
+        ctx.stroke();
+      }
+
+      // 2. Crisp bright inner core
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = `rgba(${cb.coreColor}, ${0.95 * eff})`;
+      ctx.lineWidth = cb.coreWidth;
+      tracePoly(cb.pts);
+      ctx.stroke();
+      if (cb.pts2) {
+        tracePoly(cb.pts2);
+        ctx.stroke();
+      }
+
+      // 3. Branching secondary forks
+      for (const fk of cb.forks) {
+        ctx.strokeStyle = `rgba(${cb.glowColor}, ${0.46 * eff})`;
+        ctx.lineWidth = cb.glowWidth * 0.52;
+        tracePoly(fk);
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(${cb.coreColor}, ${0.72 * eff})`;
+        ctx.lineWidth = cb.coreWidth * 0.62;
+        tracePoly(fk);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // 2. Mini tsunami water waves inside hovered pills (drawn on each pill's own .pill-wave-canvas above var(--card-flat))
     const pillEls = this.pillsEl.children;
