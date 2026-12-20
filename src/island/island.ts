@@ -551,6 +551,7 @@ export class Island {
       h("option", { value: "snow", selected: State.settings.weather === "snow", style: "background:#1a1a1e;color:#fff;" }, tl("Snow")),
       h("option", { value: "rain", selected: State.settings.weather === "rain", style: "background:#1a1a1e;color:#fff;" }, tl("Rain")),
       h("option", { value: "sakura", selected: State.settings.weather === "sakura", style: "background:#1a1a1e;color:#fff;" }, tl("Sakura")),
+      h("option", { value: "night", selected: State.settings.weather === "night", style: "background:#1a1a1e;color:#fff;" }, tl("Night")),
       h("option", { value: "off", selected: State.settings.weather === "off", style: "background:#1a1a1e;color:#fff;" }, tl("Off")),
     );
     const weatherRow = h(
