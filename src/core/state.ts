@@ -289,6 +289,8 @@ class AppState {
   wardrobePreview: Outfit | null = null;
 
   lastActivity = performance.now();
+  /** Current X coordinate of the lead aquatic creature in Rain mode for Momo to watch. */
+  rainFishX = 115;
 
   settings: Settings = { ...DEFAULT_SETTINGS };
 

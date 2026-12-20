@@ -6,6 +6,7 @@ import { State, type AgentTask } from "../core/state";
 import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
 import { createMiniBot, pruneMiniBots } from "../momo/minibots";
 import { SnowEffect } from "../momo/snow";
+import { RainEffect } from "../momo/rain";
 import { buildWardrobe } from "./wardrobe";
 import type { Outfit, OutfitSelection } from "../momo/wardrobe";
 import { t, tl } from "../i18n/i18n";
@@ -110,8 +111,10 @@ function buildOverview(actions: ViewActions): ViewHost {
     pills,
   );
   const snowCanvas = h("canvas", { id: "snow-canvas" }) as HTMLCanvasElement;
-  const overviewCard = card(null, snowCanvas, body);
+  const rainCanvas = h("canvas", { id: "rain-canvas" }) as HTMLCanvasElement;
+  const overviewCard = card(null, snowCanvas, rainCanvas, body);
   const snow = new SnowEffect(snowCanvas, overviewCard, pills);
+  const rain = new RainEffect(rainCanvas, overviewCard, pills);
 
   let pillIds = "";
   let lastFocus: string | null = null;
@@ -119,11 +122,23 @@ function buildOverview(actions: ViewActions): ViewHost {
   return {
     el: h("div", { class: "view" }, overviewCard),
     tick(nowMs: number) {
-      if (State.settings.weather === "snow" && State.mode === "expanded") {
-        snow.tick(nowMs, !State.momoOnDesktop);
-        return true;
+      const isRain = State.mode === "expanded" && State.settings.weather === "rain";
+      overviewCard.classList.toggle("rain-biome", isRain);
+      if (State.mode === "expanded") {
+        if (State.settings.weather === "snow") {
+          rain.clear();
+          snow.tick(nowMs, !State.momoOnDesktop);
+          return true;
+        }
+        if (isRain) {
+          snow.clear();
+          rain.tick(nowMs);
+          State.rainFishX = rain.getWatchTarget().x;
+          return true;
+        }
       }
       snow.clear();
+      rain.clear();
       return false;
     },
     sync() {

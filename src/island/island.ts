@@ -549,6 +549,7 @@ export class Island {
         },
       },
       h("option", { value: "snow", selected: State.settings.weather === "snow", style: "background:#1a1a1e;color:#fff;" }, tl("Snow")),
+      h("option", { value: "rain", selected: State.settings.weather === "rain", style: "background:#1a1a1e;color:#fff;" }, tl("Rain")),
       h("option", { value: "off", selected: State.settings.weather === "off", style: "background:#1a1a1e;color:#fff;" }, tl("Off")),
     );
     const weatherRow = h(
@@ -1544,8 +1545,25 @@ export class Island {
       ? hexToRGB(focus.color)
       : null;
     this.engine.particleOverhang = BOT_OVERHANG;
-    this.engine.lookX = this.lookX();
-    this.engine.lookY = this.lookY();
+    const rainActive = State.settings.weather === "rain" && State.mode === "expanded" && State.view === "overview";
+    if (rainActive) {
+      const rect = this.islandRect();
+      const insideCard =
+        State.mouse.x >= rect.x &&
+        State.mouse.x <= rect.x + rect.w &&
+        State.mouse.y >= rect.y &&
+        State.mouse.y <= rect.y + rect.h;
+      if (insideCard) {
+        this.engine.lookX = this.lookX();
+        this.engine.lookY = this.lookY();
+      } else {
+        this.engine.lookX = Math.tanh((State.rainFishX - 46) / 180);
+        this.engine.lookY = -0.55; // casually watching the fishes in the water below
+      }
+    } else {
+      this.engine.lookX = this.lookX();
+      this.engine.lookY = this.lookY();
+    }
     const snowActive = State.settings.weather === "snow" && State.mode === "expanded" && State.view === "overview";
     if (snowActive) {
       this.snowBlush = true;

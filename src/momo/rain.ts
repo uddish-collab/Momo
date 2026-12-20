@@ -1,0 +1,717 @@
+// Rain effect for the expanded Overview .card — shifting wind/intensity raindrops,
+// distinct cursor umbrella shield, mini tsunami water waves inside hovered pills,
+// and an interactive 1D spring-wave water surface along the bottom of .card.
+
+interface Drop {
+  x: number;
+  y: number;
+  depth: number;
+  len: number;
+  vy: number;
+  alpha: number;
+}
+
+interface Splash {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  alpha: number;
+  age: number;
+  maxAge: number;
+}
+
+interface UmbrellaRunoff {
+  side: -1 | 1;
+  theta: number; // angle from top center along canopy
+  speed: number;
+  alpha: number;
+}
+
+interface Ripple {
+  x: number;
+  y: number;
+  r: number;
+  maxR: number;
+  alpha: number;
+  age: number;
+  maxAge: number;
+}
+
+interface PillWaveState {
+  hovered: boolean;
+  level: number;
+  surge: number;
+  phase: number;
+}
+
+type AquaticKind = "axolotl" | "puffer" | "clown" | "blue" | "pink";
+
+interface AquaticCreature {
+  x: number;
+  y: number;
+  baseY: number;
+  dir: -1 | 1;
+  speed: number;
+  boost: number;
+  kind: AquaticKind;
+  scale: number;
+  phase: number;
+  puff: number;
+  jumpState: "swim" | "dive" | "leap";
+  jumpT: number;
+  vy: number;
+  tilt: number;
+}
+
+const SIM_W = 620;
+const SIM_H = 108;
+const WATER_BASE_Y = SIM_H - 34;
+const COL_W = 4;
+const UMB_R = 36;
+
+export class RainEffect {
+  private canvas: HTMLCanvasElement;
+  private cardEl: HTMLElement;
+  private pillsEl: HTMLElement;
+  private drops: Drop[] = [];
+  private splashes: Splash[] = [];
+  private runoffs: UmbrellaRunoff[] = [];
+  private ripples: Ripple[] = [];
+  private pillWaves: PillWaveState[] = [];
+  private fishes: AquaticCreature[] = [
+    { x: 115, y: SIM_H - 16, baseY: SIM_H - 16, dir: 1, speed: 18, boost: 0, kind: "axolotl", scale: 1.75, phase: 0.3, puff: 0, jumpState: "swim", jumpT: 0, vy: 0, tilt: 0 },
+    { x: 230, y: SIM_H - 10, baseY: SIM_H - 10, dir: 1, speed: 22, boost: 0, kind: "clown",   scale: 1.65, phase: 1.2, puff: 0, jumpState: "swim", jumpT: 0, vy: 0, tilt: 0 },
+    { x: 345, y: SIM_H - 22, baseY: SIM_H - 22, dir: -1, speed: 14, boost: 0, kind: "puffer", scale: 1.65, phase: 2.4, puff: 0, jumpState: "swim", jumpT: 0, vy: 0, tilt: 0 },
+    { x: 455, y: SIM_H - 13, baseY: SIM_H - 13, dir: -1, speed: 25, boost: 0, kind: "blue",   scale: 1.55, phase: 3.7, puff: 0, jumpState: "swim", jumpT: 0, vy: 0, tilt: 0 },
+    { x: 545, y: SIM_H - 24, baseY: SIM_H - 24, dir: 1, speed: 20, boost: 0, kind: "pink",    scale: 1.55, phase: 5.0, puff: 0, jumpState: "swim", jumpT: 0, vy: 0, tilt: 0 },
+  ];
+  private numCols = Math.ceil(SIM_W / COL_W) + 1;
+  private waterH = new Float32Array(this.numCols);
+  private waterV = new Float32Array(this.numCols);
+  private lastMs = 0;
+  private nextGlowIn = 14;
+  private skyGlow = 0;
+  private pointerX = -999;
+  private pointerY = -999;
+  private pointerVx = 0;
+  private pointerVy = 0;
+  private pointerActive = false;
+  private lastPointerMs = 0;
+
+  constructor(canvas: HTMLCanvasElement, cardEl: HTMLElement, pillsEl: HTMLElement) {
+    this.canvas = canvas;
+    this.cardEl = cardEl;
+    this.pillsEl = pillsEl;
+
+    for (let i = 0; i < 76; i++) {
+      const depth = Math.random();
+      this.drops.push({
+        x: Math.random() * SIM_W,
+        y: Math.random() * WATER_BASE_Y,
+        depth,
+        len: 7 + depth * 11,
+        vy: 145 + depth * 130,
+        alpha: 0.24 + depth * 0.52,
+      });
+    }
+
+    this.cardEl.addEventListener(
+      "mousemove",
+      (e: MouseEvent) => {
+        const rect = this.cardEl.getBoundingClientRect();
+        const nx = e.clientX - rect.left;
+        const ny = e.clientY - rect.top;
+        const now = performance.now();
+        if (this.pointerActive && this.lastPointerMs > 0) {
+          const dt = Math.max(0.008, (now - this.lastPointerMs) / 1000);
+          const rawVx = Math.max(-220, Math.min(220, (nx - this.pointerX) / dt));
+          const rawVy = Math.max(-220, Math.min(220, (ny - this.pointerY) / dt));
+          this.pointerVx = this.pointerVx * 0.5 + rawVx * 0.5;
+          this.pointerVy = this.pointerVy * 0.5 + rawVy * 0.5;
+        }
+        this.pointerX = nx;
+        this.pointerY = ny;
+        this.pointerActive = true;
+        this.lastPointerMs = now;
+      },
+      { passive: true },
+    );
+
+    this.cardEl.addEventListener(
+      "mouseleave",
+      () => {
+        this.pointerActive = false;
+        this.lastPointerMs = 0;
+      },
+      { passive: true },
+    );
+  }
+
+  /** Target look point (in .card coordinates) for Momo to casually watch the axolotl/fishes. */
+  getWatchTarget(): { x: number; y: number } {
+    const f = this.fishes[0];
+    return { x: f.x, y: f.y };
+  }
+
+  clear() {
+    this.canvas.style.opacity = "0";
+    const pillEls = this.pillsEl.children;
+    for (let i = 0; i < pillEls.length; i++) {
+      const c = pillEls[i].querySelector(".pill-wave-canvas") as HTMLCanvasElement | null;
+      if (c) c.style.opacity = "0";
+    }
+  }
+
+  private disturbWater(x: number, impulse: number) {
+    const col = Math.floor(x / COL_W);
+    if (col >= 1 && col < this.numCols - 1) {
+      this.waterV[col] += impulse;
+      this.waterV[col - 1] += impulse * 0.45;
+      this.waterV[col + 1] += impulse * 0.45;
+    }
+  }
+
+  private spawnSplash(x: number, y: number, strength: number, vxBias = 0) {
+    if (this.ripples.length < 28 && y >= WATER_BASE_Y - 6) {
+      this.ripples.push({
+        x,
+        y: y + 1 + Math.random() * 9,
+        r: 1.5,
+        maxR: 6 + strength * 7.5,
+        alpha: 0.34 + strength * 0.34,
+        age: 0,
+        maxAge: 0.55 + strength * 0.25,
+      });
+    }
+    if (this.splashes.length > 55) return;
+    const count = strength > 0.5 ? 2 : 1;
+    for (let i = 0; i < count; i++) {
+      this.splashes.push({
+        x,
+        y,
+        vx: vxBias + (Math.random() - 0.5) * 38,
+        vy: -20 - Math.random() * 24,
+        r: 0.8 + Math.random() * 0.7,
+        alpha: 0.7,
+        age: 0,
+        maxAge: 0.34,
+      });
+    }
+  }
+
+  private stormState(t: number) {
+    const windVx = Math.sin(t * 0.28) * 58 + Math.sin(t * 0.13 + 1.1) * 34;
+    const stormIntensity = 0.72 + 0.38 * Math.sin(t * 0.22 + 0.6) + 0.15 * Math.cos(t * 0.41);
+    const speedScale = 0.75 + stormIntensity * 0.45;
+    const activeCount = Math.max(28, Math.min(this.drops.length, Math.round(32 + stormIntensity * 36)));
+    return { windVx, speedScale, activeCount };
+  }
+
+  private stepPhysics(dt: number, t: number) {
+    const decay = Math.exp(-dt * 8);
+    this.pointerVx *= decay;
+    this.pointerVy *= decay;
+
+    if (
+      this.pointerActive &&
+      this.pointerY >= WATER_BASE_Y - 10 &&
+      Math.abs(this.pointerVx) + Math.abs(this.pointerVy) > 12
+    ) {
+      const imp = Math.max(-28, Math.min(28, this.pointerVy * 0.15 + (this.pointerVx > 0 ? 10 : -10)));
+      this.disturbWater(this.pointerX, imp);
+    }
+
+    const { windVx, speedScale, activeCount } = this.stormState(t);
+
+    // Rare, peaceful soft sky glow during heavier rain
+    this.nextGlowIn -= dt;
+    if (this.nextGlowIn <= 0) {
+      this.nextGlowIn = 18 + Math.random() * 10;
+      if (speedScale > 1.05) this.skyGlow = 1;
+    }
+    this.skyGlow *= Math.exp(-dt * 4.5);
+
+    for (let i = 0; i < activeCount; i++) {
+      const d = this.drops[i];
+      const vx = windVx * (0.65 + d.depth * 0.55);
+      const vy = d.vy * speedScale;
+      d.x += vx * dt;
+      d.y += vy * dt;
+
+      if (this.pointerActive) {
+        const dx = d.x - this.pointerX;
+        const dy = d.y - (this.pointerY + 6);
+        const dist = Math.hypot(dx, dy);
+        if (dist < UMB_R && dy < 4) {
+          this.spawnSplash(d.x, d.y, d.depth, dx >= 0 ? 28 : -28);
+          if (this.runoffs.length < 18) {
+            this.runoffs.push({
+              side: dx >= 0 ? 1 : -1,
+              theta: Math.min(0.95, Math.abs(Math.atan2(dx, -dy))),
+              speed: 2.2 + Math.random() * 1.4,
+              alpha: 0.75,
+            });
+          }
+          d.y = -12 - Math.random() * 14;
+          d.x = Math.random() * SIM_W;
+          continue;
+        } else if (Math.abs(dx) < UMB_R * 0.88 && d.y > this.pointerY + 4 && d.y < this.pointerY + 44) {
+          d.y = -12 - Math.random() * 14;
+          d.x = Math.random() * SIM_W;
+          continue;
+        }
+      }
+
+      const col = Math.floor(d.x / COL_W);
+      const surfY = col >= 0 && col < this.numCols ? WATER_BASE_Y + this.waterH[col] : WATER_BASE_Y;
+      if (d.y >= surfY) {
+        this.disturbWater(d.x, 8 + d.depth * 14);
+        this.spawnSplash(d.x, surfY, d.depth, vx * 0.15);
+        d.y = -12 - Math.random() * 14;
+        d.x = Math.random() * SIM_W;
+      }
+      if (d.x > SIM_W + 18) d.x -= SIM_W + 30;
+      if (d.x < -18) d.x += SIM_W + 30;
+    }
+
+    for (let i = this.runoffs.length - 1; i >= 0; i--) {
+      const ro = this.runoffs[i];
+      ro.theta += ro.speed * dt;
+      if (ro.theta >= 1.25) {
+        if (this.pointerActive) {
+          const tipX = this.pointerX + ro.side * Math.sin(1.25) * UMB_R;
+          const tipY = this.pointerY + 6 - Math.cos(1.25) * UMB_R;
+          this.splashes.push({
+            x: tipX,
+            y: tipY,
+            vx: ro.side * 12,
+            vy: 35,
+            r: 1.35,
+            alpha: 0.8,
+            age: 0,
+            maxAge: 0.45,
+          });
+        }
+        this.runoffs.splice(i, 1);
+      }
+    }
+
+    for (let i = this.splashes.length - 1; i >= 0; i--) {
+      const sp = this.splashes[i];
+      sp.age += dt;
+      if (sp.age >= sp.maxAge) {
+        this.splashes.splice(i, 1);
+        continue;
+      }
+      sp.vy += 170 * dt;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+    }
+
+    for (let i = this.ripples.length - 1; i >= 0; i--) {
+      const rp = this.ripples[i];
+      rp.age += dt;
+      if (rp.age >= rp.maxAge) {
+        this.ripples.splice(i, 1);
+      }
+    }
+
+    for (const pw of this.pillWaves) {
+      pw.level += ((pw.hovered ? 0.46 : 0) - pw.level) * Math.min(1, dt * (pw.hovered ? 6.5 : 4.0));
+      pw.surge *= Math.exp(-dt * 2.4);
+      pw.phase += dt * (pw.hovered ? 7.5 : 4.0);
+    }
+
+    // Update Minecraft aquatic creatures in the ~34px water
+    for (const f of this.fishes) {
+      if (f.kind === "axolotl") {
+        const distToCursor = this.pointerActive ? Math.hypot(f.x - this.pointerX, f.y - this.pointerY) : 999;
+        if (f.jumpState === "swim") {
+          f.tilt *= Math.exp(-dt * 8);
+          if (distToCursor < 52) {
+            f.jumpState = "dive";
+            f.jumpT = 0;
+            f.boost = 28;
+          }
+          f.boost *= Math.exp(-dt * 2.5);
+          f.x += f.dir * (f.speed + f.boost) * dt;
+          f.y = f.baseY + Math.sin(t * 1.9 + f.phase) * 2.6;
+        } else if (f.jumpState === "dive") {
+          f.jumpT += dt;
+          f.x += f.dir * (f.speed + 26) * dt;
+          f.y += 28 * dt;
+          f.tilt = 0.25;
+          if (f.jumpT >= 0.16) {
+            f.jumpState = "leap";
+            f.vy = -125;
+            this.disturbWater(f.x, -18);
+            this.spawnSplash(f.x, WATER_BASE_Y, 0.85, f.dir * 12);
+          }
+        } else if (f.jumpState === "leap") {
+          f.vy += 265 * dt;
+          f.x += f.dir * (f.speed + 36) * dt;
+          f.y += f.vy * dt;
+          f.tilt = Math.max(-0.55, Math.min(0.55, f.vy * 0.0045));
+          if (f.y >= f.baseY && f.vy > 0) {
+            f.y = f.baseY;
+            f.jumpState = "swim";
+            f.tilt = 0;
+            this.disturbWater(f.x, 22);
+            this.spawnSplash(f.x, WATER_BASE_Y, 0.95, f.dir * 16);
+          }
+        }
+        if (f.x > SIM_W - 24) f.dir = -1;
+        if (f.x < 24) f.dir = 1;
+        continue;
+      }
+
+      const nearCursor = this.pointerActive && this.pointerY >= WATER_BASE_Y - 12 && Math.abs(f.x - this.pointerX) < 46;
+      if (nearCursor) {
+        f.dir = f.x >= this.pointerX ? 1 : -1;
+        f.boost = Math.max(f.boost, 30);
+        if (f.kind === "puffer") f.puff = Math.min(1, f.puff + dt * 5);
+      } else if (f.kind === "puffer") {
+        f.puff = Math.max(0, f.puff - dt * 1.4);
+      }
+      f.boost *= Math.exp(-dt * 2.5);
+      f.x += f.dir * (f.speed + f.boost) * dt;
+      f.y = f.baseY + Math.sin(t * 1.9 + f.phase) * 2.6;
+      if (f.x > SIM_W - 24) f.dir = -1;
+      if (f.x < 24) f.dir = 1;
+    }
+
+    const tension = 160;
+    const damp = 5.5;
+    const spread = 0.24;
+    for (let i = 0; i < this.numCols; i++) {
+      const accel = -tension * this.waterH[i] - damp * this.waterV[i];
+      this.waterV[i] += accel * dt;
+      this.waterH[i] += this.waterV[i] * dt;
+    }
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 1; i < this.numCols - 1; i++) {
+        const dL = spread * (this.waterH[i] - this.waterH[i - 1]);
+        const dR = spread * (this.waterH[i] - this.waterH[i + 1]);
+        this.waterV[i - 1] += dL * 18;
+        this.waterV[i + 1] += dR * 18;
+      }
+    }
+  }
+
+  tick(nowMs: number) {
+    const rect = this.cardEl.getBoundingClientRect();
+    const w = rect.width;
+    const h = rect.height;
+    if (w <= 0 || h <= 0) return;
+
+    this.canvas.style.opacity = "1";
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const pw = Math.round(w * dpr);
+    const ph = Math.round(h * dpr);
+    if (this.canvas.width !== pw || this.canvas.height !== ph) {
+      this.canvas.width = pw;
+      this.canvas.height = ph;
+    }
+
+    if (this.lastMs === 0) {
+      this.lastMs = nowMs;
+      this.stepPhysics(0.016, nowMs / 1000);
+    } else {
+      const elapsed = Math.min(10, Math.max(0, (nowMs - this.lastMs) / 1000));
+      let simT = nowMs / 1000 - elapsed;
+      let rem = elapsed;
+      while (rem > 0) {
+        const step = Math.min(0.05, rem);
+        simT += step;
+        this.stepPhysics(step, simT);
+        rem -= step;
+      }
+      this.lastMs = nowMs;
+    }
+
+    const t = nowMs / 1000;
+    const ctx = this.canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    // 1. Subtle rainy twilight wash + rare soft sky glow
+    const tw = ctx.createLinearGradient(0, 0, 0, h);
+    tw.addColorStop(0, `rgba(70, 108, 160, ${0.15 + this.skyGlow * 0.14})`);
+    tw.addColorStop(0.6, `rgba(38, 62, 100, ${0.05 + this.skyGlow * 0.08})`);
+    tw.addColorStop(1, "rgba(18, 30, 48, 0.18)");
+    ctx.fillStyle = tw;
+    ctx.fillRect(0, 0, w, h);
+
+    // 2. Mini tsunami water waves inside hovered pills (drawn on each pill's own .pill-wave-canvas above var(--card-flat))
+    const pillEls = this.pillsEl.children;
+    while (this.pillWaves.length < pillEls.length) {
+      this.pillWaves.push({ hovered: false, level: 0, surge: 0, phase: Math.random() * Math.PI * 2 });
+    }
+    for (let i = 0; i < pillEls.length; i++) {
+      const pillEl = pillEls[i] as HTMLElement;
+      const pr = pillEl.getBoundingClientRect();
+      if (pr.width <= 0) continue;
+      const px = pr.left - rect.left;
+      const py = pr.bottom - rect.top;
+      const pt = pr.top - rect.top;
+      const pwPill = pillEl.clientWidth || pr.width;
+      const phPill = pillEl.clientHeight || pr.height;
+      const hov =
+        this.pointerActive &&
+        this.pointerX >= px &&
+        this.pointerX <= px + pr.width &&
+        this.pointerY >= pt &&
+        this.pointerY <= py;
+      const pwState = this.pillWaves[i];
+      if (hov && !pwState.hovered) pwState.surge = 1.0;
+      pwState.hovered = hov;
+
+      let waveCanvas = pillEl.querySelector(".pill-wave-canvas") as HTMLCanvasElement | null;
+      if (pwState.level > 0.01 || pwState.surge > 0.01) {
+        if (!waveCanvas) {
+          waveCanvas = document.createElement("canvas");
+          waveCanvas.className = "pill-wave-canvas";
+          pillEl.prepend(waveCanvas);
+        }
+        waveCanvas.style.opacity = "1";
+        const wpw = Math.round(pwPill * dpr);
+        const wph = Math.round(phPill * dpr);
+        if (waveCanvas.width !== wpw || waveCanvas.height !== wph) {
+          waveCanvas.width = wpw;
+          waveCanvas.height = wph;
+        }
+        const wctx = waveCanvas.getContext("2d");
+        if (wctx) {
+          wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          wctx.clearRect(0, 0, pwPill, phPill);
+
+          const baseLevel = phPill - phPill * (pwState.level + pwState.surge * 0.22);
+          const waveAmp = 2.2 + pwState.surge * 4.5;
+          wctx.beginPath();
+          wctx.moveTo(0, phPill);
+          for (let wx = 0; wx <= pwPill; wx += 4) {
+            const u = wx / pwPill;
+            const crest =
+              Math.sin(u * Math.PI * 2.6 - pwState.phase) * waveAmp +
+              Math.cos(u * Math.PI * 4.5 + pwState.phase * 1.3) * (waveAmp * 0.35);
+            wctx.lineTo(wx, baseLevel + crest);
+          }
+          wctx.lineTo(pwPill, phPill);
+          wctx.closePath();
+
+          const wg = wctx.createLinearGradient(0, baseLevel - 4, 0, phPill);
+          wg.addColorStop(0, "rgba(115, 205, 255, 0.45)");
+          wg.addColorStop(0.5, "rgba(62, 155, 235, 0.34)");
+          wg.addColorStop(1, "rgba(32, 100, 185, 0.48)");
+          wctx.fillStyle = wg;
+          wctx.fill();
+
+          wctx.beginPath();
+          for (let wx = 0; wx <= pwPill; wx += 4) {
+            const u = wx / pwPill;
+            const crest =
+              Math.sin(u * Math.PI * 2.6 - pwState.phase) * waveAmp +
+              Math.cos(u * Math.PI * 4.5 + pwState.phase * 1.3) * (waveAmp * 0.35);
+            if (wx === 0) wctx.moveTo(wx, baseLevel + crest);
+            else wctx.lineTo(wx, baseLevel + crest);
+          }
+          wctx.strokeStyle = "rgba(215, 245, 255, 0.85)";
+          wctx.lineWidth = 1.25;
+          wctx.stroke();
+        }
+      } else if (waveCanvas) {
+        waveCanvas.style.opacity = "0";
+      }
+    }
+
+    // 3. Subtle cursor umbrella dome
+    if (this.pointerActive && this.pointerX >= 0 && this.pointerX <= w && this.pointerY >= 0 && this.pointerY <= h) {
+      const ug = ctx.createRadialGradient(this.pointerX, this.pointerY + 6, 4, this.pointerX, this.pointerY + 6, UMB_R);
+      ug.addColorStop(0, "rgba(195, 232, 255, 0)");
+      ug.addColorStop(0.85, "rgba(195, 232, 255, 0.06)");
+      ug.addColorStop(1, "rgba(220, 244, 255, 0)");
+      ctx.fillStyle = ug;
+      ctx.beginPath();
+      ctx.arc(this.pointerX, this.pointerY + 6, UMB_R, Math.PI * 1.05, Math.PI * 1.95);
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(210, 238, 255, 0.24)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(this.pointerX, this.pointerY + 6, UMB_R, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+
+      // Umbrella edge runoff beads rolling down the dome
+      for (const ro of this.runoffs) {
+        const rx = this.pointerX + ro.side * Math.sin(ro.theta) * UMB_R;
+        const ry = this.pointerY + 6 - Math.cos(ro.theta) * UMB_R;
+        ctx.fillStyle = `rgba(225, 246, 255, ${ro.alpha})`;
+        ctx.beginPath();
+        ctx.arc(rx, ry, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 4. Tapered raindrops
+    const { windVx, speedScale, activeCount } = this.stormState(t);
+    for (let i = 0; i < activeCount; i++) {
+      const d = this.drops[i];
+      const vx = windVx * (0.65 + d.depth * 0.55);
+      const vy = d.vy * speedScale;
+      const speed = Math.hypot(vx, vy) || 1;
+      const tx = d.x - (vx / speed) * d.len;
+      const ty = d.y - (vy / speed) * d.len;
+      const grad = ctx.createLinearGradient(tx, ty, d.x, d.y);
+      grad.addColorStop(0, "rgba(170, 212, 255, 0)");
+      grad.addColorStop(0.7, `rgba(195, 228, 255, ${d.alpha * 0.75})`);
+      grad.addColorStop(1, `rgba(235, 248, 255, ${d.alpha})`);
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 0.75 + d.depth * 0.7;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(tx, ty);
+      ctx.lineTo(d.x, d.y);
+      ctx.stroke();
+    }
+
+    // 5. Splash droplets
+    for (const sp of this.splashes) {
+      const a = sp.alpha * (1 - sp.age / sp.maxAge);
+      ctx.fillStyle = `rgba(225, 245, 255, ${a})`;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 5b. Minecraft-style aquatic creatures swimming in the ~34px water
+    for (const f of this.fishes) {
+      this.drawFish(ctx, f, t);
+    }
+
+    // 6. Interactive moving bottom water (~34px deep)
+    ctx.beginPath();
+    ctx.moveTo(0, h);
+    for (let i = 0; i < this.numCols; i++) {
+      const x = i * COL_W;
+      const ambientWave = Math.sin(x * 0.04 + t * 2.4) * 1.0 + Math.cos(x * 0.07 - t * 1.7) * 0.55;
+      const y = WATER_BASE_Y + this.waterH[i] + ambientWave;
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(w, h);
+    ctx.closePath();
+
+    const wg = ctx.createLinearGradient(0, WATER_BASE_Y - 3, 0, h);
+    wg.addColorStop(0, "rgba(95, 175, 240, 0.22)");
+    wg.addColorStop(0.45, "rgba(55, 125, 200, 0.20)");
+    wg.addColorStop(1, "rgba(28, 72, 138, 0.34)");
+    ctx.fillStyle = wg;
+    ctx.fill();
+
+    ctx.beginPath();
+    for (let i = 0; i < this.numCols; i++) {
+      const x = i * COL_W;
+      const ambientWave = Math.sin(x * 0.04 + t * 2.4) * 1.0 + Math.cos(x * 0.07 - t * 1.7) * 0.55;
+      const y = WATER_BASE_Y + this.waterH[i] + ambientWave;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = "rgba(195, 232, 255, 0.55)";
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // Expanding little ripple rings on the bottom water
+    for (const rp of this.ripples) {
+      const p = rp.age / rp.maxAge;
+      const r = rp.r + (rp.maxR - rp.r) * p;
+      const a = rp.alpha * (1 - p);
+      ctx.strokeStyle = `rgba(210, 238, 255, ${a})`;
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.ellipse(rp.x, rp.y, r, r * 0.28, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Water surface glints shimmering on the wave peaks
+    for (let g = 0; g < 6; g++) {
+      const gx = ((g * 108 + t * 14) % (w - 40)) + 20;
+      const gCol = Math.min(this.numCols - 1, Math.max(0, Math.floor(gx / COL_W)));
+      const gy = WATER_BASE_Y + this.waterH[gCol] + 4 + (g % 3) * 3.5;
+      const ga = 0.14 + 0.14 * Math.sin(t * 2.5 + g * 1.7);
+      ctx.strokeStyle = `rgba(210, 240, 255, ${ga})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(gx - 8, gy);
+      ctx.lineTo(gx + 8, gy);
+      ctx.stroke();
+    }
+  }
+
+  private drawFish(ctx: CanvasRenderingContext2D, f: AquaticCreature, t: number) {
+    const puffScale = f.kind === "puffer" ? 1 + f.puff * 0.35 : 1;
+    const p = f.scale * puffScale;
+    const tailShift = Math.round(Math.sin(t * (7 + f.boost * 0.2) + f.phase) * 0.9);
+    ctx.save();
+    ctx.translate(Math.round(f.x), Math.round(f.y));
+    ctx.scale(f.dir * p, p);
+    if (f.tilt) ctx.rotate(f.tilt);
+    ctx.imageSmoothingEnabled = false;
+    ctx.globalAlpha = 0.96;
+
+    const px = (x: number, y: number, w: number, h: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.fillRect(x, y, w, h);
+    };
+
+    if (f.kind === "clown") {
+      px(-3, -2, 6, 4, "#ff7b1c");
+      px(-1, -2, 1, 4, "#ffffff");
+      px(2, -2, 1, 4, "#ffffff");
+      px(0, -3, 2, 1, "#ff7b1c");
+      px(2, -1, 1, 1, "#14161a");
+      px(-5, -2 + tailShift * 0.5, 2, 4, "#ff7b1c");
+      px(-5, -1 + tailShift * 0.5, 1, 2, "#ffffff");
+    } else if (f.kind === "blue") {
+      px(-3, -2, 6, 4, "#38a9ff");
+      px(-1, -3, 2, 1, "#ffd43b");
+      px(0, 0, 2, 1, "#ffd43b");
+      px(2, -1, 1, 1, "#14161a");
+      px(-5, -2 + tailShift * 0.5, 2, 4, "#ffd43b");
+    } else if (f.kind === "pink") {
+      px(-3, -2, 6, 4, "#f06595");
+      px(-1, -2, 1, 4, "#72efdd");
+      px(0, -3, 2, 1, "#fcc2d7");
+      px(2, -1, 1, 1, "#14161a");
+      px(-5, -2 + tailShift * 0.5, 2, 4, "#fcc2d7");
+    } else if (f.kind === "puffer") {
+      px(-3, -3, 6, 5, "#f2c14e");
+      px(-2, 0, 4, 2, "#fff3d1");
+      px(-4, -2, 1, 3, "#e0a938");
+      px(3, -2, 1, 3, "#e0a938");
+      px(2, -1, 1, 1, "#14161a");
+      px(-5, -1 + tailShift * 0.4, 1, 2, "#e0a938");
+      px(-2, -4, 1, 1, "#f7dc88");
+      px(1, -4, 1, 1, "#f7dc88");
+      if (f.puff > 0.25) {
+        px(-4, -3, 1, 1, "#f7dc88");
+        px(3, -3, 1, 1, "#f7dc88");
+        px(-1, 2, 1, 1, "#f7dc88");
+        px(2, 2, 1, 1, "#f7dc88");
+      }
+    } else if (f.kind === "axolotl") {
+      px(-4, -1, 6, 3, "#f7a8c8");
+      px(1, -2, 4, 4, "#f9bad3");
+      px(-2, 2, 1, 1, "#f48fb1");
+      px(1, 2, 1, 1, "#f48fb1");
+      px(0, -3, 1, 2, "#e64980");
+      px(1, -4, 1, 2, "#e64980");
+      px(0, 1, 1, 2, "#e64980");
+      px(3, -1, 1, 1, "#181a20");
+      px(-8, -1 + tailShift * 0.5, 4, 2, "#f48fb1");
+      px(-9, 0 + tailShift * 0.5, 2, 1, "#fbcfe8");
+    }
+    ctx.restore();
+  }
+}
