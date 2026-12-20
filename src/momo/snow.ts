@@ -39,6 +39,14 @@ interface BreathPuff {
   maxAge: number;
 }
 
+interface PillFrostState {
+  hovered: boolean;
+  alpha: number;
+  surge: number;
+  phase: number;
+  flakes: { x: number; y: number; vx: number; vy: number; r: number; rot: number; vr: number; phase: number }[];
+}
+
 const COL_W = 3;
 const SIM_W = 620;
 const SIM_H = 108;
@@ -95,9 +103,11 @@ function airField(x: number, y: number, t: number): { vx: number; vy: number } {
 export class SnowEffect {
   private canvas: HTMLCanvasElement;
   private cardEl: HTMLElement;
+  private pillsEl: HTMLElement;
   private crystals: Crystal[] = [];
   private specks: Speck[] = [];
   private breathPuffs: BreathPuff[] = [];
+  private pillFrosts: PillFrostState[] = [];
   private numCols = 0;
   private baseHills = new Float32Array(0);
   private heightMap = new Float32Array(0);
@@ -113,9 +123,10 @@ export class SnowEffect {
   private breathBurstLeft = 0;
   private breathBurstTimer = 0;
 
-  constructor(canvas: HTMLCanvasElement, cardEl: HTMLElement, _pillsEl: HTMLElement) {
+  constructor(canvas: HTMLCanvasElement, cardEl: HTMLElement, pillsEl: HTMLElement) {
     this.canvas = canvas;
     this.cardEl = cardEl;
+    this.pillsEl = pillsEl;
 
     this.cardEl.addEventListener(
       "mousemove",
@@ -215,6 +226,11 @@ export class SnowEffect {
 
   clear() {
     this.canvas.style.opacity = "0";
+    const pillEls = this.pillsEl.children;
+    for (let i = 0; i < pillEls.length; i++) {
+      const c = pillEls[i].querySelector(".pill-wave-canvas") as HTMLCanvasElement | null;
+      if (c) c.style.opacity = "0";
+    }
   }
 
   private stepPhysics(dt: number, t: number, w: number, h: number, momoPresent: boolean) {
@@ -371,11 +387,13 @@ export class SnowEffect {
     const simH = Math.max(h, SIM_H);
 
     // Advance continuously across any time the island was closed (capped at 10s catch-up)
+    let dt = 0.016;
     if (this.lastMs === 0) {
       this.lastMs = nowMs;
       this.stepPhysics(0.016, nowMs / 1000, simW, simH, momoPresent);
     } else {
       const elapsed = Math.min(10, Math.max(0, (nowMs - this.lastMs) / 1000));
+      dt = Math.min(0.05, Math.max(0.004, elapsed));
       let simT = nowMs / 1000 - elapsed;
       let rem = elapsed;
       while (rem > 0) {
@@ -414,7 +432,7 @@ export class SnowEffect {
       drawCrystal(ctx, f.x, f.y, f.r, f.rot, f.alpha);
     }
 
-    // 2b. Realistic billowing warm breath vapor plume from Momo
+    // 2b. Realistic billowing warm breath vapor plume from Momo (with subtle warm orangish glow around the vapor)
     for (const bp of this.breathPuffs) {
       const lifeFrac = bp.age / bp.maxAge;
       const fade = lifeFrac < 0.14 ? lifeFrac / 0.14 : Math.pow(1 - (lifeFrac - 0.14) / 0.86, 1.45);
@@ -424,11 +442,22 @@ export class SnowEffect {
       ctx.translate(bp.x, bp.y);
       ctx.rotate(bp.rot);
       ctx.scale(bp.stretch, 1);
+
+      // Very subtle warm orangish glow around the vapor
+      const warmHalo = ctx.createRadialGradient(0, 0, bp.r * 0.2, 0, 0, bp.r * 1.5);
+      warmHalo.addColorStop(0, `rgba(255, 172, 92, ${a * 0.13})`);
+      warmHalo.addColorStop(0.55, `rgba(255, 140, 58, ${a * 0.05})`);
+      warmHalo.addColorStop(1, "rgba(255, 120, 40, 0)");
+      ctx.fillStyle = warmHalo;
+      ctx.beginPath();
+      ctx.arc(0, 0, bp.r * 1.5, 0, Math.PI * 2);
+      ctx.fill();
+
       const g = ctx.createRadialGradient(0, 0, 0, 0, 0, bp.r);
       g.addColorStop(0, `rgba(255, 248, 236, ${a})`);
-      g.addColorStop(0.45, `rgba(252, 236, 224, ${a * 0.56})`);
-      g.addColorStop(0.78, `rgba(232, 236, 248, ${a * 0.2})`);
-      g.addColorStop(1, "rgba(218, 232, 252, 0)");
+      g.addColorStop(0.45, `rgba(255, 224, 196, ${a * 0.56})`);
+      g.addColorStop(0.78, `rgba(246, 214, 192, ${a * 0.2})`);
+      g.addColorStop(1, "rgba(235, 218, 220, 0)");
       ctx.fillStyle = g;
       ctx.beginPath();
       ctx.arc(0, 0, bp.r, 0, Math.PI * 2);
@@ -509,6 +538,90 @@ export class SnowEffect {
     ctx.fillStyle = hillGrad;
     ctx.fill();
     strokeCrest(0, 1.0, 0, 0, 0, "rgba(255, 255, 255, 0.98)", 1.4);
+
+    // 4. Hover Snowflakes Frost Shimmer inside black pills
+    const pillEls = this.pillsEl.children;
+    while (this.pillFrosts.length < pillEls.length) {
+      this.pillFrosts.push({
+        hovered: false,
+        alpha: 0,
+        surge: 0,
+        phase: Math.random() * Math.PI * 2,
+        flakes: Array.from({ length: 8 }, () => ({
+          x: 0.08 + Math.random() * 0.84,
+          y: 0.16 + Math.random() * 0.68,
+          vx: 0.03 + Math.random() * 0.05,
+          vy: 0.14 + Math.random() * 0.16,
+          r: 2.2 + Math.random() * 1.8,
+          rot: Math.random() * Math.PI * 2,
+          vr: -1.4 + Math.random() * 2.8,
+          phase: Math.random() * Math.PI * 2,
+        })),
+      });
+    }
+    for (let i = 0; i < pillEls.length; i++) {
+      const pillEl = pillEls[i] as HTMLElement;
+      const pr = pillEl.getBoundingClientRect();
+      if (pr.width <= 0) continue;
+      const px = pr.left - rect.left;
+      const pt = pr.top - rect.top;
+      const pwPill = pillEl.clientWidth || pr.width;
+      const phPill = pillEl.clientHeight || pr.height;
+      const hov =
+        this.pointerActive &&
+        this.pointerX >= px &&
+        this.pointerX <= px + pr.width &&
+        this.pointerY >= pt &&
+        this.pointerY <= pt + pr.height;
+      const pf = this.pillFrosts[i];
+      if (hov && !pf.hovered) pf.surge = 1.0;
+      pf.hovered = hov;
+      pf.alpha += ((hov ? 1 : 0) - pf.alpha) * Math.min(1, dt * (hov ? 6.5 : 4.2));
+      pf.surge *= Math.exp(-dt * 2.5);
+      pf.phase += dt * 2.8;
+
+      let wc = pillEl.querySelector(".pill-wave-canvas") as HTMLCanvasElement | null;
+      if (pf.alpha > 0.01) {
+        if (!wc) {
+          wc = document.createElement("canvas");
+          wc.className = "pill-wave-canvas";
+          pillEl.prepend(wc);
+        }
+        wc.style.opacity = "1";
+        wc.width = Math.max(1, Math.round(pwPill * dpr));
+        wc.height = Math.max(1, Math.round(phPill * dpr));
+        const fctx = wc.getContext("2d");
+        if (fctx) {
+          fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          fctx.clearRect(0, 0, pwPill, phPill);
+
+          // Moving icy-cyan frost sheen sweep across the black pill
+          const sweepX = ((Math.sin(pf.phase * 0.7) * 0.5 + 0.5) * 1.2 - 0.1) * pwPill;
+          const sheen = fctx.createLinearGradient(sweepX - 36, 0, sweepX + 36, phPill);
+          sheen.addColorStop(0, "rgba(165, 225, 255, 0)");
+          sheen.addColorStop(0.5, `rgba(185, 236, 255, ${(0.18 + pf.surge * 0.14) * pf.alpha})`);
+          sheen.addColorStop(1, "rgba(165, 225, 255, 0)");
+          fctx.fillStyle = sheen;
+          fctx.fillRect(0, 0, pwPill, phPill);
+
+          // Drifting crystalline 6-pointed snowflakes shimmering inside the pill
+          for (const fl of pf.flakes) {
+            fl.x += (fl.vx + Math.sin(t * 2.2 + fl.phase) * 0.03) * dt;
+            fl.y += fl.vy * dt;
+            fl.rot += fl.vr * dt;
+            if (fl.x > 0.96) fl.x = 0.04;
+            if (fl.y > 0.94) {
+              fl.y = 0.06;
+              fl.x = 0.06 + Math.random() * 0.88;
+            }
+            const twk = 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(t * 4.2 + fl.phase));
+            drawCrystal(fctx, fl.x * pwPill, fl.y * phPill, fl.r, fl.rot, 0.9 * pf.alpha * twk);
+          }
+        }
+      } else if (wc) {
+        wc.style.opacity = "0";
+      }
+    }
 
     // 5. Subtle translucent icicles along the top inner edge of .card
     for (let i = 0; i < ICICLES.length; i++) {
