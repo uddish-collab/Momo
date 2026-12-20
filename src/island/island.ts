@@ -1549,7 +1549,8 @@ export class Island {
       : null;
     this.engine.particleOverhang = BOT_OVERHANG;
     const rainActive = State.settings.weather === "rain" && State.mode === "expanded" && State.view === "overview";
-    if (rainActive) {
+    const nightActive = State.settings.weather === "night" && State.mode === "expanded" && State.view === "overview";
+    if (rainActive || nightActive) {
       const rect = this.islandRect();
       const insideCard =
         State.mouse.x >= rect.x &&
@@ -1560,8 +1561,10 @@ export class Island {
         this.engine.lookX = this.lookX();
         this.engine.lookY = this.lookY();
       } else {
-        const dx = State.rainFishX - this.botCx.value;
-        const dy = State.rainFishY - this.botCy.value;
+        const tx = nightActive ? State.nightWatchX : State.rainFishX;
+        const ty = nightActive ? State.nightWatchY : State.rainFishY;
+        const dx = tx - this.botCx.value;
+        const dy = ty - this.botCy.value;
         this.engine.lookX = Math.max(-1, Math.min(1, Math.atan2(dx, 200) / 0.62));
         this.engine.lookY = Math.max(-1, Math.min(1, -Math.atan2(dy, 52) / 0.5));
       }

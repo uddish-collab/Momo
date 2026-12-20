@@ -289,9 +289,12 @@ class AppState {
   wardrobePreview: Outfit | null = null;
 
   lastActivity = performance.now();
-  /** Current coordinates of the axolotl in Rain mode for Momo to watch. */
+  /** Current coordinates of the watched aquatic creature in Rain mode for Momo. */
   rainFishX = 115;
   rainFishY = 92;
+  /** Current coordinates of the shooting star or firefly in Night mode for Momo to watch. */
+  nightWatchX = 180;
+  nightWatchY = 64;
 
   settings: Settings = { ...DEFAULT_SETTINGS };
 

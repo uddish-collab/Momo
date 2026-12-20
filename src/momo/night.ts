@@ -65,6 +65,8 @@ interface Firefly {
   baseY: number;
   x: number;
   y: number;
+  offsetX: number;
+  offsetY: number;
   rx: number;
   ry: number;
   speed: number;
@@ -72,6 +74,17 @@ interface Firefly {
   glowSpeed: number;
   glowPhase: number;
   r: number;
+}
+
+interface CloudWisp {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  alpha: number;
+  age: number;
+  maxAge: number;
 }
 
 interface PillAuroraState {
@@ -110,12 +123,19 @@ export class NightEffect {
   private skyLanterns: SkyLantern[] = [];
   private grassBlades: GrassBlade[] = [];
   private fireflies: Firefly[] = [];
+  private cloudWisps: CloudWisp[] = [];
   private pillAuroras: PillAuroraState[] = [];
   private nextShootIn = 0.6;
+  private watchFlyIdx = 0;
+  private nextWatchSwitchIn = 4.0;
+  private wispCooldown = 0;
   private lastMs = 0;
   private pointerX = -999;
   private pointerY = -999;
+  private pointerVx = 0;
+  private pointerVy = 0;
   private pointerActive = false;
+  private lastPointerMs = 0;
 
   constructor(canvas: HTMLCanvasElement, cardEl: HTMLElement, pillsEl: HTMLElement) {
     this.canvas = canvas;
@@ -126,9 +146,20 @@ export class NightEffect {
       "mousemove",
       (e: MouseEvent) => {
         const rect = this.cardEl.getBoundingClientRect();
-        this.pointerX = e.clientX - rect.left;
-        this.pointerY = e.clientY - rect.top;
+        const nx = e.clientX - rect.left;
+        const ny = e.clientY - rect.top;
+        const now = performance.now();
+        if (this.pointerActive && this.lastPointerMs > 0) {
+          const dt = Math.max(0.008, (now - this.lastPointerMs) / 1000);
+          const rawVx = Math.max(-220, Math.min(220, (nx - this.pointerX) / dt));
+          const rawVy = Math.max(-220, Math.min(220, (ny - this.pointerY) / dt));
+          this.pointerVx = this.pointerVx * 0.45 + rawVx * 0.55;
+          this.pointerVy = this.pointerVy * 0.45 + rawVy * 0.55;
+        }
+        this.pointerX = nx;
+        this.pointerY = ny;
         this.pointerActive = true;
+        this.lastPointerMs = now;
       },
       { passive: true },
     );
@@ -137,6 +168,7 @@ export class NightEffect {
       "mouseleave",
       () => {
         this.pointerActive = false;
+        this.lastPointerMs = 0;
       },
       { passive: true },
     );
@@ -244,6 +276,8 @@ export class NightEffect {
         baseY,
         x: baseX,
         y: baseY,
+        offsetX: 0,
+        offsetY: 0,
         rx: 8 + Math.random() * 14,
         ry: 4 + Math.random() * 8,
         speed: 0.45 + Math.random() * 0.55,
@@ -253,6 +287,16 @@ export class NightEffect {
         r: 0.65 + Math.random() * 0.55,
       });
     }
+  }
+
+  /** Target look point (in .card coordinates) for Momo to watch shooting stars or fireflies. */
+  getWatchTarget(): { x: number; y: number } {
+    if (this.shootingStars.length > 0) {
+      const ss = this.shootingStars[0];
+      return { x: ss.x, y: ss.y };
+    }
+    const ff = this.fireflies[this.watchFlyIdx] ?? this.fireflies[0];
+    return ff ? { x: ff.x, y: ff.y } : { x: 180, y: 64 };
   }
 
   clear() {
@@ -386,7 +430,44 @@ export class NightEffect {
     ctx.restore();
   }
 
-  private stepPhysics(dt: number, t: number, w: number, h: number) {
+  private stepPhysics(dt: number, t: number, w: number, h: number, momoPresent = true) {
+    this.pointerVx *= Math.exp(-dt * 6);
+    this.pointerVy *= Math.exp(-dt * 6);
+    this.wispCooldown = Math.max(0, this.wispCooldown - dt);
+
+    // #5 Soft cloud-wisp puff when cursor sweeps past Momo's cloud bed
+    if (momoPresent && this.pointerActive && this.wispCooldown <= 0) {
+      const ptrSpeed = Math.hypot(this.pointerVx, this.pointerVy);
+      if (ptrSpeed > 42 && this.pointerX < 118 && this.pointerY > 56) {
+        this.wispCooldown = 0.45;
+        for (let k = 0; k < 3; k++) {
+          if (this.cloudWisps.length >= 16) break;
+          this.cloudWisps.push({
+            x: Math.max(12, Math.min(108, this.pointerX + (Math.random() - 0.5) * 16)),
+            y: 72 + Math.random() * 12,
+            vx: this.pointerVx * 0.2 + (Math.random() - 0.5) * 16,
+            vy: -8 - Math.random() * 8,
+            r: 5 + Math.random() * 4,
+            alpha: 0.35 + Math.random() * 0.15,
+            age: 0,
+            maxAge: 0.9 + Math.random() * 0.4,
+          });
+        }
+      }
+    }
+    for (let i = this.cloudWisps.length - 1; i >= 0; i--) {
+      const cw = this.cloudWisps[i];
+      cw.age += dt;
+      if (cw.age >= cw.maxAge) {
+        this.cloudWisps.splice(i, 1);
+        continue;
+      }
+      cw.x += cw.vx * dt;
+      cw.y += cw.vy * dt;
+      cw.vx *= Math.exp(-dt * 2.2);
+      cw.r += 5 * dt;
+    }
+
     this.nextShootIn -= dt;
     if (this.nextShootIn <= 0) {
       this.nextShootIn = 0.28 + Math.random() * 0.52;
@@ -425,9 +506,29 @@ export class NightEffect {
       }
     }
 
+    // #1 Firefly cursor play & #3 random firefly watch switching
+    this.nextWatchSwitchIn -= dt;
+    if (this.nextWatchSwitchIn <= 0 && this.fireflies.length > 1) {
+      this.nextWatchSwitchIn = 3.5 + Math.random() * 2.5;
+      this.watchFlyIdx = Math.floor(Math.random() * this.fireflies.length);
+    }
     for (const ff of this.fireflies) {
-      ff.x = ff.baseX + Math.sin(t * ff.speed + ff.phase) * ff.rx;
-      ff.y = ff.baseY + Math.cos(t * ff.speed * 1.3 + ff.phase * 1.4) * ff.ry;
+      const natX = ff.baseX + Math.sin(t * ff.speed + ff.phase) * ff.rx;
+      const natY = ff.baseY + Math.cos(t * ff.speed * 1.3 + ff.phase * 1.4) * ff.ry;
+      if (this.pointerActive) {
+        const dx = this.pointerX - (natX + ff.offsetX);
+        const dy = this.pointerY - (natY + ff.offsetY);
+        const dist = Math.hypot(dx, dy);
+        if (dist < 68 && dist > 6) {
+          const pull = (1 - dist / 68) * 32 * dt;
+          ff.offsetX += ((dx / dist) * 0.65 - (dy / dist) * 0.75) * pull;
+          ff.offsetY += ((dy / dist) * 0.65 + (dx / dist) * 0.75) * pull;
+        }
+      }
+      ff.offsetX *= Math.exp(-dt * 1.8);
+      ff.offsetY *= Math.exp(-dt * 1.8);
+      ff.x = natX + ff.offsetX;
+      ff.y = natY + ff.offsetY;
     }
   }
 
@@ -451,7 +552,7 @@ export class NightEffect {
     let dt = 0.016;
     if (this.lastMs === 0) {
       this.lastMs = nowMs;
-      this.stepPhysics(0.016, nowMs / 1000, simW, simH);
+      this.stepPhysics(0.016, nowMs / 1000, simW, simH, momoPresent);
     } else {
       const elapsed = Math.min(10, Math.max(0, (nowMs - this.lastMs) / 1000));
       dt = Math.min(0.05, Math.max(0.004, elapsed));
@@ -460,7 +561,7 @@ export class NightEffect {
       while (rem > 0) {
         const step = Math.min(0.05, rem);
         simT += step;
-        this.stepPhysics(step, simT, simW, simH);
+        this.stepPhysics(step, simT, simW, simH, momoPresent);
         rem -= step;
       }
       this.lastMs = nowMs;
@@ -607,18 +708,39 @@ export class NightEffect {
       this.drawGhibliCloudBank(ctx, 0, 0, MOMO_CLOUD_BANK, 0.92, moonX - 58, moonY - (82 + momoCloudBob));
       ctx.restore();
     }
+    for (const cw of this.cloudWisps) {
+      const lf = cw.age / cw.maxAge;
+      const a = cw.alpha * Math.sin(lf * Math.PI);
+      const wg = ctx.createRadialGradient(cw.x, cw.y, 0.5, cw.x, cw.y, cw.r);
+      wg.addColorStop(0, `rgba(205, 224, 255, ${a})`);
+      wg.addColorStop(1, "rgba(130, 155, 220, 0)");
+      ctx.fillStyle = wg;
+      ctx.beginPath();
+      ctx.arc(cw.x, cw.y, cw.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // 6. Miniature Tangled sky lanterns rising ONLY behind the pills
     for (const sl of this.skyLanterns) {
       this.drawMiniTangledLantern(ctx, sl, t);
     }
 
-    // 7. Dense realistic tapered multi-layered anime grass swaying with rolling gusts
+    // 7. Dense realistic tapered multi-layered anime grass swaying with rolling gusts & cursor meadow breeze
+    const grassBreezeActive = this.pointerActive && this.pointerY > h - 42;
     for (const gb of this.grassBlades) {
       const rollingGust = 0.5 + 0.5 * Math.sin(gb.x * 0.014 - t * 2.1);
       const gustWave = Math.sin(gb.x * 0.025 - t * 2.6 + gb.phase * 0.3) * (0.75 + 0.55 * rollingGust) + rollingGust * 1.8;
       const depthScale = 0.85 + 0.15 * Math.sin(t * 2.0 + gb.phase);
-      const tipX = gb.x + gustWave * (4.8 + gb.layer * 1.4) + gb.curve;
+      let cursorBend = 0;
+      if (grassBreezeActive) {
+        const dx = gb.x - this.pointerX;
+        const adx = Math.abs(dx);
+        if (adx < 46) {
+          const f = 1 - adx / 46;
+          cursorBend = (dx >= 0 ? 1 : -1) * 7.5 * f + this.pointerVx * 0.035 * f;
+        }
+      }
+      const tipX = gb.x + gustWave * (4.8 + gb.layer * 1.4) + gb.curve + cursorBend;
       const tipY = h - gb.h * depthScale;
       ctx.fillStyle =
         gb.layer === 0

@@ -165,6 +165,9 @@ function buildOverview(actions: ViewActions): ViewHost {
           rain.clear();
           sakura.clear();
           night.tick(nowMs, !State.momoOnDesktop);
+          const watch = night.getWatchTarget();
+          State.nightWatchX = watch.x;
+          State.nightWatchY = watch.y;
           return true;
         }
       }
