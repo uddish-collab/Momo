@@ -20,6 +20,7 @@ interface PillEmberState {
 }
 
 const SIM_W = 620;
+const SIM_H = 108;
 
 function prng(seed: number): () => number {
   let s = seed >>> 0;
@@ -362,23 +363,59 @@ export class HearthEffect {
       ctx.fill();
     }
 
-    // Dark stone/timber floor
-    const fg = ctx.createLinearGradient(0, h - 22, 0, h);
-    fg.addColorStop(0, "#120f12");
-    fg.addColorStop(1, "#070608");
+    // Weathered dark-oak timber plank floor
+    const floorY = h - 22;
+    const fg = ctx.createLinearGradient(0, floorY, 0, h);
+    fg.addColorStop(0, "#120d0c");
+    fg.addColorStop(1, "#070506");
     ctx.fillStyle = fg;
-    ctx.fillRect(0, h - 22, w, 22);
+    ctx.fillRect(0, floorY, w, 22);
 
-    // Small oval crimson-gold rug tucked cleanly beneath the hearth & armchairs
+    const plankRows = [floorY, floorY + 5.5, floorY + 11, floorY + 16.5, h];
+    for (let ri = 0; ri < 4; ri++) {
+      const ry = plankRows[ri];
+      const rh = plankRows[ri + 1] - ry;
+      let px = ri % 2 === 0 ? -18 : -44;
+      while (px < w + 20) {
+        const pw = 60 + Math.floor(r() * 30);
+        const warm = Math.max(0, 1 - Math.abs(px + pw * 0.5 - hx) / 200);
+        const shade = 0.86 + r() * 0.24;
+        const cr = Math.round((33 + 32 * warm) * shade);
+        const cg = Math.round((23 + 15 * warm) * shade);
+        const cb = Math.round((19 + 6 * warm) * shade);
+        ctx.fillStyle = `rgb(${cr}, ${cg}, ${cb})`;
+        ctx.fillRect(px + 0.8, ry + 0.5, pw - 1.6, rh - 1);
+
+        // Subtle plank top-edge catchlight & wood grain streak
+        ctx.fillStyle = `rgba(255, 190, 125, ${0.04 + warm * 0.06})`;
+        ctx.fillRect(px + 2, ry + 0.7, pw - 4, 0.7);
+        ctx.fillStyle = "rgba(8, 5, 4, 0.28)";
+        ctx.fillRect(px + 6, ry + rh * 0.55, pw - 14, 0.6);
+
+        // Tiny forged-iron floorboard nails
+        ctx.fillStyle = "rgba(8, 10, 14, 0.82)";
+        ctx.fillRect(px + 3, ry + rh * 0.42, 1.1, 1.1);
+        ctx.fillRect(px + pw - 4.5, ry + rh * 0.42, 1.1, 1.1);
+        px += pw;
+      }
+    }
+
+    // Soft contact shadow under the crimson-gold oval rug
+    ctx.fillStyle = "rgba(4, 3, 5, 0.48)";
+    ctx.beginPath();
+    ctx.ellipse(hx, h - 9.3, 120, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Small oval crimson-gold rug tucked cleanly beneath the hearth
     const rg = ctx.createRadialGradient(hx, h - 10, 10, hx, h - 10, 118);
-    rg.addColorStop(0, "#59181e");
-    rg.addColorStop(0.75, "#3b0e13");
+    rg.addColorStop(0, "#5e1920");
+    rg.addColorStop(0.75, "#3d0f14");
     rg.addColorStop(1, "#26080b");
     ctx.fillStyle = rg;
     ctx.beginPath();
     ctx.ellipse(hx, h - 10, 118, 9.5, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = "rgba(198, 152, 74, 0.42)";
+    ctx.strokeStyle = "rgba(198, 152, 74, 0.46)";
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.ellipse(hx, h - 10, 112, 7.5, 0, 0, Math.PI * 2);
@@ -597,9 +634,11 @@ export class HearthEffect {
 
   tick(nowMs: number, momoPresent = true) {
     const rect = this.cardEl.getBoundingClientRect();
-    const w = rect.width;
-    const h = rect.height;
-    if (w <= 0 || h <= 0) return;
+    if (this.cardEl.clientWidth <= 0 || this.cardEl.clientHeight <= 0) return;
+    // Lock logical render size to SIM_W x SIM_H so #island's open/close width+height
+    // transition never resizes the canvas or rebuilds wallCache mid-animation.
+    const w = SIM_W;
+    const h = SIM_H;
 
     this.canvas.style.opacity = "1";
     const dpr = Math.min(2, window.devicePixelRatio || 1);
