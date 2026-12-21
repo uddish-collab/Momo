@@ -97,52 +97,146 @@ export class HearthEffect {
     const r = prng(2029);
     const hx = w * 0.36;
 
-    // Deep dark plum-charcoal mortar base
+    // Weathered charcoal-basalt mortar base (naturally lit across the whole room)
     const wg = ctx.createLinearGradient(0, 0, 0, h - 20);
-    wg.addColorStop(0, "#0a070c");
-    wg.addColorStop(1, "#161019");
+    wg.addColorStop(0, "#0c0e14");
+    wg.addColorStop(1, "#151822");
     ctx.fillStyle = wg;
     ctx.fillRect(0, 0, w, h - 20);
 
-    // Irregular hand-hewn dark Gothic plum-slate stone blocks
+    // Irregular hand-hewn Makoto Shinkai-style charcoal-basalt bricks
     let y = 0;
+    let row = 0;
     while (y < h - 22) {
-      const rh = 11 + Math.floor(r() * 7);
-      let x = -10;
+      const rh = 11 + Math.floor(r() * 6);
+      let x = row % 2 === 0 ? -10 : -24;
       while (x < w) {
-        const rw = 24 + Math.floor(r() * 26);
+        const rw = 24 + Math.floor(r() * 24);
         const dist = Math.hypot(x + rw * 0.5 - hx, y + rh * 0.5 - 66);
-        const warm = Math.max(0, 1 - dist / 245);
-        const s = 0.78 + r() * 0.34;
-        const cr = Math.round((27 + 46 * warm) * s);
-        const cg = Math.round((19 + 20 * warm) * s);
-        const cb = Math.round((31 + 14 * warm) * s);
-        ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, 0.90)`;
+        const warm = Math.max(0, 1 - dist / 280);
+        const s = 0.80 + r() * 0.34;
+        const coolShift = r() * 6;
+        const cr = Math.round((28 + 44 * warm) * s);
+        const cg = Math.round((30 + 21 * warm + coolShift * 0.3) * s);
+        const cb = Math.round((38 + 8 * warm + coolShift) * s);
+        ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, 0.94)`;
         ctx.beginPath();
-        ctx.roundRect(x + 1, y + 1, rw - 2, rh - 2, 2.5);
+        ctx.roundRect(x + 1, y + 1, rw - 2, rh - 2, 2);
         ctx.fill();
+
+        // Crisp Shinkai-style stone rim bevel (top-left catchlight, bottom shadow)
+        ctx.fillStyle = `rgba(175, 195, 225, ${0.045 + warm * 0.025})`;
+        ctx.fillRect(x + 2, y + 1.2, rw - 4, 1);
+        ctx.fillStyle = "rgba(2, 3, 6, 0.48)";
+        ctx.fillRect(x + 2, y + rh - 2.2, rw - 4, 1);
         x += rw;
       }
       y += rh;
+      row++;
     }
 
-    // Realistic little Gothic stone pillars around the hall (with carved capitals & bases)
-    for (const px of [108, 344, 512]) {
-      const colG = ctx.createLinearGradient(px - 8, 0, px + 8, 0);
-      colG.addColorStop(0, "#100c14");
-      colG.addColorStop(0.42, "#2a2232");
-      colG.addColorStop(0.82, "#1c1622");
-      colG.addColorStop(1, "#0b080e");
-      ctx.fillStyle = colG;
-      ctx.fillRect(px - 8, 0, 16, h - 22);
+    // Branching stone cracks across the masonry
+    for (let i = 0; i < 16; i++) {
+      let cx0 = 14 + r() * (w - 28);
+      let cy0 = 4 + r() * (h - 32);
+      // Keep main cracks outside the firebox interior
+      if (Math.abs(cx0 - hx) < 38 && cy0 > 46) continue;
+      const segs = 3 + Math.floor(r() * 4);
+      const pts: Array<[number, number]> = [[cx0, cy0]];
+      for (let s = 0; s < segs; s++) {
+        cx0 += (r() - 0.45) * 18;
+        cy0 += 3 + r() * 9;
+        pts.push([cx0, cy0]);
+      }
+      ctx.strokeStyle = "rgba(4, 5, 8, 0.78)";
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let p = 1; p < pts.length; p++) ctx.lineTo(pts[p][0], pts[p][1]);
+      ctx.stroke();
 
-      // Carved capital & stepped plinth base
-      ctx.fillStyle = "#32283c";
-      ctx.fillRect(px - 11, 0, 22, 7);
-      ctx.fillStyle = "#221b29";
-      ctx.fillRect(px - 9.5, 7, 19, 3);
-      ctx.fillStyle = "#2b2234";
-      ctx.fillRect(px - 11, h - 28, 22, 6);
+      // Faint pale edge highlight next to the crack
+      ctx.strokeStyle = "rgba(165, 185, 215, 0.09)";
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0] + 0.8, pts[0][1] + 0.6);
+      for (let p = 1; p < pts.length; p++) ctx.lineTo(pts[p][0] + 0.8, pts[p][1] + 0.6);
+      ctx.stroke();
+    }
+
+    // Naturally generated creeping vines along upper stone seams (Shinkai-lit leaves)
+    const vineAnchors = [18, 64, 134, 298, 412, 476];
+    for (const vxStart of vineAnchors) {
+      let vx = vxStart + (r() - 0.5) * 14;
+      let vy = 0;
+      const steps = 6 + Math.floor(r() * 6);
+      ctx.strokeStyle = "rgba(22, 38, 25, 0.88)";
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(vx, vy);
+      const leafPts: Array<[number, number, number]> = [];
+      for (let s = 0; s < steps; s++) {
+        vx += (r() - 0.5) * 16;
+        vy += 5 + r() * 7;
+        ctx.lineTo(vx, vy);
+        if (r() > 0.28) {
+          leafPts.push([vx + (r() - 0.5) * 5, vy + (r() - 0.5) * 3, r() * Math.PI]);
+        }
+      }
+      ctx.stroke();
+
+      for (const [lx, ly, ang] of leafPts) {
+        const distFire = Math.hypot(lx - hx, ly - 66);
+        const fireTint = Math.max(0, 1 - distFire / 220);
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.rotate(ang);
+        ctx.fillStyle = fireTint > 0.35 ? "#2e462c" : "#1d3324";
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 2.8, 1.35, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = fireTint > 0.35 ? "rgba(130, 155, 85, 0.42)" : "rgba(95, 145, 110, 0.32)";
+        ctx.beginPath();
+        ctx.ellipse(-0.5, -0.35, 1.6, 0.65, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Clustered & fluted Gothic basalt columns with stepped capitals & forged collars
+    for (const px of [108, 344]) {
+      const colG = ctx.createLinearGradient(px - 10, 0, px + 10, 0);
+      colG.addColorStop(0, "#08090d");
+      colG.addColorStop(0.28, "#222733");
+      colG.addColorStop(0.48, "#303646");
+      colG.addColorStop(0.8, "#161922");
+      colG.addColorStop(1, "#06070a");
+      ctx.fillStyle = colG;
+      ctx.fillRect(px - 10, 0, 20, h - 22);
+
+      // Vertical Gothic fluting grooves
+      for (const fx of [-5.5, 0, 5.5]) {
+        ctx.fillStyle = "rgba(4, 5, 8, 0.62)";
+        ctx.fillRect(px + fx - 0.9, 12, 1.8, h - 42);
+        ctx.fillStyle = "rgba(165, 185, 220, 0.08)";
+        ctx.fillRect(px + fx + 0.9, 12, 0.8, h - 42);
+      }
+
+      // Stepped carved Gothic capital & forged-iron necking band
+      ctx.fillStyle = "#2b303e";
+      ctx.fillRect(px - 13, 0, 26, 6);
+      ctx.fillStyle = "#1d212b";
+      ctx.fillRect(px - 11.5, 6, 23, 3.5);
+      ctx.fillStyle = "#151922";
+      ctx.fillRect(px - 10.5, 10, 21, 2.2);
+      ctx.fillStyle = "rgba(180, 200, 230, 0.14)";
+      ctx.fillRect(px - 12.5, 0.5, 25, 1);
+
+      // Chamfered stepped plinth base
+      ctx.fillStyle = "#252a36";
+      ctx.fillRect(px - 12, h - 29, 24, 4);
+      ctx.fillStyle = "#181c25";
+      ctx.fillRect(px - 13.5, h - 25, 27, 4);
     }
 
     // Center-right small raised shelf with stacked books (left shelf removed)
@@ -290,65 +384,165 @@ export class HearthEffect {
     ctx.ellipse(hx, h - 10, 112, 7.5, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Subtle dark gothic vignette framing outer edges
-    const vig = ctx.createRadialGradient(hx, h * 0.54, 155, hx, h * 0.5, w * 0.56);
-    vig.addColorStop(0, "rgba(0,0,0,0)");
-    vig.addColorStop(1, "rgba(4, 4, 7, 0.72)");
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, 0, w, h);
-
     this.wallCache = off;
     this.cacheW = w;
     this.cacheH = h;
   }
 
   private drawFireplace(ctx: CanvasRenderingContext2D, cx: number, h: number, t: number) {
-    // Recessed stone surround matching the hand-hewn wall
-    ctx.fillStyle = "rgba(26, 28, 38, 0.55)";
+    // Softly blended chimney-breast shadow & coursed basalt masonry integrated into the wall
+    const breastGrad = ctx.createLinearGradient(cx - 64, 0, cx + 64, 0);
+    breastGrad.addColorStop(0, "rgba(6, 7, 10, 0)");
+    breastGrad.addColorStop(0.12, "rgba(10, 12, 17, 0.85)");
+    breastGrad.addColorStop(0.5, "rgba(22, 25, 34, 0.94)");
+    breastGrad.addColorStop(0.88, "rgba(10, 12, 17, 0.85)");
+    breastGrad.addColorStop(1, "rgba(6, 7, 10, 0)");
+    ctx.fillStyle = breastGrad;
     ctx.beginPath();
-    ctx.moveTo(cx - 50, h - 22);
-    ctx.lineTo(cx - 46, 20);
-    ctx.lineTo(cx + 46, 20);
-    ctx.lineTo(cx + 50, h - 22);
+    ctx.moveTo(cx - 62, h - 22);
+    ctx.lineTo(cx - 52, 0);
+    ctx.lineTo(cx + 52, 0);
+    ctx.lineTo(cx + 62, h - 22);
     ctx.closePath();
     ctx.fill();
 
-    // Raised stone hearth step/plinth at base
-    ctx.fillStyle = "#222533";
-    ctx.beginPath();
-    ctx.roundRect(cx - 58, h - 26, 116, 8, 2);
-    ctx.fill();
-    ctx.fillStyle = "rgba(255, 175, 105, 0.18)";
-    ctx.fillRect(cx - 57, h - 26, 114, 1.2);
+    // Strong coursed basalt bricks along the chimney breast & jambs (blending with wall)
+    const brickRows = [
+      { y: 2, h: 10, w: 50, n: 4 },
+      { y: 13, h: 10, w: 52, n: 5 },
+      { y: 24, h: 11, w: 54, n: 4 },
+      { y: 46, h: 11, w: 57, n: 5 },
+      { y: 58, h: 11, w: 59, n: 5 },
+      { y: 70, h: 11, w: 60, n: 5 },
+    ];
+    for (let rIdx = 0; rIdx < brickRows.length; rIdx++) {
+      const br = brickRows[rIdx];
+      const bw = (br.w * 2) / br.n;
+      for (let i = 0; i < br.n; i++) {
+        const bx = cx - br.w + i * bw + (rIdx % 2 === 0 ? 1 : -1);
+        const warm = br.y > 40 ? 0.55 : 0.22;
+        ctx.fillStyle = `rgba(${Math.round(24 + 28 * warm)}, ${Math.round(26 + 15 * warm)}, ${Math.round(33 + 8 * warm)}, 0.86)`;
+        ctx.beginPath();
+        ctx.roundRect(bx + 1, br.y, bw - 2.5, br.h - 1.5, 1.5);
+        ctx.fill();
+        ctx.fillStyle = "rgba(175, 195, 225, 0.06)";
+        ctx.fillRect(bx + 2, br.y + 0.5, bw - 4.5, 0.8);
+      }
+    }
 
-    // Carved stone mantel ledge
-    ctx.fillStyle = "#2b2f40";
+    // Thick forged-steel vertical straps & rivets along the chimney hood
+    for (const sx of [-36, 36]) {
+      const strapG = ctx.createLinearGradient(cx + sx - 3, 0, cx + sx + 3, 0);
+      strapG.addColorStop(0, "#0b0d12");
+      strapG.addColorStop(0.45, "#2b323f");
+      strapG.addColorStop(1, "#0a0c10");
+      ctx.fillStyle = strapG;
+      ctx.fillRect(cx + sx - 2.5, 0, 5, 38);
+      ctx.fillStyle = "rgba(170, 190, 220, 0.22)";
+      for (const ry of [6, 16, 26, 34]) {
+        ctx.beginPath();
+        ctx.arc(cx + sx, ry, 0.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Eccentric carved basalt + forged-steel mantel with corbel brackets & central crest
+    ctx.fillStyle = "#161922";
+    ctx.fillRect(cx - 56, 43, 8, 7);
+    ctx.fillRect(cx + 48, 43, 8, 7);
+    const mantelG = ctx.createLinearGradient(0, 36, 0, 44);
+    mantelG.addColorStop(0, "#313746");
+    mantelG.addColorStop(0.35, "#1f242f");
+    mantelG.addColorStop(1, "#0c0e13");
+    ctx.fillStyle = mantelG;
     ctx.beginPath();
-    ctx.roundRect(cx - 54, 42, 108, 5, 1.5);
+    ctx.roundRect(cx - 62, 37, 124, 6.5, 1.5);
     ctx.fill();
+    // Forged steel trim along the mantel lip
+    ctx.fillStyle = "#3b4354";
+    ctx.fillRect(cx - 61, 37, 122, 1.3);
+    ctx.fillStyle = "rgba(255, 165, 90, 0.22)";
+    ctx.fillRect(cx - 60, 42.5, 120, 0.9);
+    // Central Gothic iron escutcheon medallion on the hood
+    ctx.fillStyle = "#1b202b";
+    ctx.beginPath();
+    ctx.moveTo(cx, 18);
+    ctx.lineTo(cx + 8, 23);
+    ctx.lineTo(cx + 6, 33);
+    ctx.lineTo(cx, 37);
+    ctx.lineTo(cx - 6, 33);
+    ctx.lineTo(cx - 8, 23);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#485266";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Thick stepped basalt & steel-bound hearth plinth at base
+    const plinthG = ctx.createLinearGradient(0, h - 27, 0, h - 18);
+    plinthG.addColorStop(0, "#2c313f");
+    plinthG.addColorStop(1, "#11131a");
+    ctx.fillStyle = plinthG;
+    ctx.beginPath();
+    ctx.roundRect(cx - 66, h - 27, 132, 9, 2);
+    ctx.fill();
+    ctx.fillStyle = "#171b24";
+    ctx.fillRect(cx - 65, h - 27, 7, 8);
+    ctx.fillRect(cx + 58, h - 27, 7, 8);
+    ctx.fillStyle = "rgba(255, 168, 88, 0.26)";
+    ctx.fillRect(cx - 64, h - 27, 128, 1.2);
+
+    // Thick forged-steel Gothic pointed-arch collar around the firebox
+    ctx.fillStyle = "#131720";
+    ctx.beginPath();
+    ctx.moveTo(cx - 41, h - 25);
+    ctx.lineTo(cx - 41, 58);
+    ctx.quadraticCurveTo(cx - 38, 45, cx, 43.5);
+    ctx.quadraticCurveTo(cx + 38, 45, cx + 41, 58);
+    ctx.lineTo(cx + 41, h - 25);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#3f4859";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
 
     // Recessed Gothic pointed-arch firebox
-    ctx.fillStyle = "#060303";
+    ctx.fillStyle = "#050303";
     ctx.beginPath();
-    ctx.moveTo(cx - 34, h - 25);
-    ctx.lineTo(cx - 34, 60);
-    ctx.quadraticCurveTo(cx - 32, 50, cx, 48);
-    ctx.quadraticCurveTo(cx + 32, 50, cx + 34, 60);
-    ctx.lineTo(cx + 34, h - 25);
+    ctx.moveTo(cx - 35, h - 25);
+    ctx.lineTo(cx - 35, 60);
+    ctx.quadraticCurveTo(cx - 32, 49, cx, 47.5);
+    ctx.quadraticCurveTo(cx + 32, 49, cx + 35, 60);
+    ctx.lineTo(cx + 35, h - 25);
     ctx.closePath();
     ctx.fill();
 
+    // Steel rivets along the arch collar
+    ctx.fillStyle = "rgba(185, 202, 230, 0.32)";
+    for (const [rx, ry] of [
+      [-38, 76], [-38, 63], [-28, 50], [-14, 46], [0, 45.2],
+      [14, 46], [28, 50], [38, 63], [38, 76],
+    ]) {
+      ctx.beginPath();
+      ctx.arc(cx + rx, ry, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Warm bounce glow inside the firebox
-    const ig = ctx.createRadialGradient(cx, h - 32, 3, cx, h - 36, 36);
+    const ig = ctx.createRadialGradient(cx, h - 32, 3, cx, h - 36, 38);
     ig.addColorStop(0, "rgba(255, 165, 58, 0.85)");
-    ig.addColorStop(0.55, "rgba(205, 68, 18, 0.40)");
+    ig.addColorStop(0.55, "rgba(205, 68, 18, 0.42)");
     ig.addColorStop(1, "rgba(30, 8, 4, 0)");
     ctx.fillStyle = ig;
-    ctx.fillRect(cx - 34, 48, 68, h - 73);
+    ctx.fillRect(cx - 35, 48, 70, h - 73);
 
-    // Iron grate & glowing coal bed
-    ctx.fillStyle = "#0f0908";
-    ctx.fillRect(cx - 22, h - 29, 44, 3);
+    // Heavy spiked forged-iron grate & glowing coal bed
+    ctx.fillStyle = "#0c0a0d";
+    ctx.fillRect(cx - 24, h - 29, 48, 3.2);
+    for (let gx = -20; gx <= 20; gx += 8) {
+      ctx.fillStyle = "#1a1d26";
+      ctx.fillRect(cx + gx - 1, h - 34, 2, 6);
+    }
     const bed = ctx.createRadialGradient(cx, h - 30, 2, cx, h - 30, 22);
     bed.addColorStop(0, "rgba(255, 240, 165, 0.96)");
     bed.addColorStop(0.55, "rgba(255, 105, 24, 0.85)");
