@@ -57,6 +57,7 @@ export class Island {
 
   private todoEl!: HTMLElement;
   private todoListEl!: HTMLElement;
+  private todoBtn!: HTMLButtonElement;
   private todoOpen = false;
   private todoTasks: TodoTask[] = this.loadTodos();
   private settingsPanelEl!: HTMLElement;
@@ -192,7 +193,7 @@ export class Island {
           style:
             "font-weight:bold;font-size:11px;color:#aaa;text-transform:uppercase;letter-spacing:0.5px;",
         },
-        "To-do List",
+        tl("To-do List"),
       ),
     );
 
@@ -534,6 +535,7 @@ export class Island {
       State.settings.language = langSelect.value;
       void Bridge.saveSettings(State.settings);
       setLanguage(resolveLanguage(State.settings.language, systemLanguages()));
+      if (this.todoBtn) this.todoBtn.title = t("To-do List");
       this.renderSettingsPanelContent();
     });
     const weatherSelect = h(
@@ -897,7 +899,8 @@ export class Island {
         /\b(add|new|plus)\b/i.test(`${b.title} ${b.getAttribute("aria-label") ?? ""} ${b.id}`),
       ) ??
       buttons[0];
-    const todoBtn = h("button", { title: "To-do List" }) as HTMLButtonElement;
+    const todoBtn = h("button", { title: t("To-do List") }) as HTMLButtonElement;
+    this.todoBtn = todoBtn;
     // Same icon box as the native icon next to it; stroke follows the button's colour.
     const refSvg = plusBtn?.querySelector("svg");
     const iconPx = refSvg?.getAttribute("width") ?? "14";
