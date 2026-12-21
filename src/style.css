@@ -91,7 +91,8 @@ body {
 #rain-canvas,
 #sakura-canvas,
 #night-canvas,
-#meadow-canvas {
+#meadow-canvas,
+#hearth-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -710,6 +711,11 @@ body {
   background: rgba(14, 34, 62, 0.44);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+}
+
+.card.hearth-biome .pill {
+  background: transparent;
+  border-color: rgba(255, 195, 130, 0.14);
 }
 
 .pill-wave-canvas {

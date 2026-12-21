@@ -298,6 +298,9 @@ class AppState {
   /** Current coordinates of the nearest butterfly in Meadow mode for Momo to watch. */
   meadowWatchX = 180;
   meadowWatchY = 48;
+  /** Current coordinates of the watched spark/fire in Hearth mode for Momo to watch. */
+  hearthWatchX = 286;
+  hearthWatchY = 66;
 
   settings: Settings = { ...DEFAULT_SETTINGS };
 

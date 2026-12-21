@@ -10,6 +10,7 @@ import { RainEffect } from "../momo/rain";
 import { SakuraEffect } from "../momo/sakura";
 import { NightEffect } from "../momo/night";
 import { MeadowEffect } from "../momo/meadow";
+import { HearthEffect } from "../momo/hearth";
 import { buildWardrobe } from "./wardrobe";
 import type { Outfit, OutfitSelection } from "../momo/wardrobe";
 import { t, tl } from "../i18n/i18n";
@@ -118,12 +119,14 @@ function buildOverview(actions: ViewActions): ViewHost {
   const sakuraCanvas = h("canvas", { id: "sakura-canvas" }) as HTMLCanvasElement;
   const nightCanvas = h("canvas", { id: "night-canvas" }) as HTMLCanvasElement;
   const meadowCanvas = h("canvas", { id: "meadow-canvas" }) as HTMLCanvasElement;
-  const overviewCard = card(null, snowCanvas, rainCanvas, sakuraCanvas, nightCanvas, meadowCanvas, body);
+  const hearthCanvas = h("canvas", { id: "hearth-canvas" }) as HTMLCanvasElement;
+  const overviewCard = card(null, snowCanvas, rainCanvas, sakuraCanvas, nightCanvas, meadowCanvas, hearthCanvas, body);
   const snow = new SnowEffect(snowCanvas, overviewCard, pills);
   const rain = new RainEffect(rainCanvas, overviewCard, pills);
   const sakura = new SakuraEffect(sakuraCanvas, overviewCard, pills);
   const night = new NightEffect(nightCanvas, overviewCard, pills);
   const meadow = new MeadowEffect(meadowCanvas, overviewCard, pills);
+  const hearth = new HearthEffect(hearthCanvas, overviewCard, pills);
 
   let pillIds = "";
   let lastFocus: string | null = null;
@@ -136,16 +139,19 @@ function buildOverview(actions: ViewActions): ViewHost {
       const isSakura = inOverview && State.settings.weather === "sakura";
       const isNight = inOverview && State.settings.weather === "night";
       const isMeadow = inOverview && State.settings.weather === "meadow";
+      const isHearth = inOverview && State.settings.weather === "hearth";
       overviewCard.classList.toggle("rain-biome", isRain);
       overviewCard.classList.toggle("sakura-biome", isSakura);
       overviewCard.classList.toggle("night-biome", isNight);
       overviewCard.classList.toggle("meadow-biome", isMeadow);
+      overviewCard.classList.toggle("hearth-biome", isHearth);
       if (inOverview) {
         if (State.settings.weather === "snow") {
           rain.clear();
           sakura.clear();
           night.clear();
           meadow.clear();
+          hearth.clear();
           snow.tick(nowMs, !State.momoOnDesktop);
           return true;
         }
@@ -154,6 +160,7 @@ function buildOverview(actions: ViewActions): ViewHost {
           sakura.clear();
           night.clear();
           meadow.clear();
+          hearth.clear();
           rain.tick(nowMs, !State.momoOnDesktop);
           const watch = rain.getWatchTarget();
           State.rainFishX = watch.x;
@@ -165,6 +172,7 @@ function buildOverview(actions: ViewActions): ViewHost {
           rain.clear();
           night.clear();
           meadow.clear();
+          hearth.clear();
           sakura.tick(nowMs, !State.momoOnDesktop);
           return true;
         }
@@ -173,6 +181,7 @@ function buildOverview(actions: ViewActions): ViewHost {
           rain.clear();
           sakura.clear();
           meadow.clear();
+          hearth.clear();
           night.tick(nowMs, !State.momoOnDesktop);
           const watch = night.getWatchTarget();
           State.nightWatchX = watch.x;
@@ -184,10 +193,23 @@ function buildOverview(actions: ViewActions): ViewHost {
           rain.clear();
           sakura.clear();
           night.clear();
+          hearth.clear();
           meadow.tick(nowMs, !State.momoOnDesktop);
           const watch = meadow.getWatchTarget();
           State.meadowWatchX = watch.x;
           State.meadowWatchY = watch.y;
+          return true;
+        }
+        if (isHearth) {
+          snow.clear();
+          rain.clear();
+          sakura.clear();
+          night.clear();
+          meadow.clear();
+          hearth.tick(nowMs, !State.momoOnDesktop);
+          const watch = hearth.getWatchTarget();
+          State.hearthWatchX = watch.x;
+          State.hearthWatchY = watch.y;
           return true;
         }
       }
@@ -196,6 +218,7 @@ function buildOverview(actions: ViewActions): ViewHost {
       sakura.clear();
       night.clear();
       meadow.clear();
+      hearth.clear();
       return false;
     },
     sync() {
