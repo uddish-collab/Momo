@@ -552,6 +552,7 @@ export class Island {
       h("option", { value: "rain", selected: State.settings.weather === "rain", style: "background:#1a1a1e;color:#fff;" }, tl("Rain")),
       h("option", { value: "sakura", selected: State.settings.weather === "sakura", style: "background:#1a1a1e;color:#fff;" }, tl("Sakura")),
       h("option", { value: "night", selected: State.settings.weather === "night", style: "background:#1a1a1e;color:#fff;" }, tl("Night")),
+      h("option", { value: "meadow", selected: State.settings.weather === "meadow", style: "background:#1a1a1e;color:#fff;" }, tl("Meadow")),
       h("option", { value: "off", selected: State.settings.weather === "off", style: "background:#1a1a1e;color:#fff;" }, tl("Off")),
     );
     const weatherRow = h(
@@ -1550,7 +1551,8 @@ export class Island {
     this.engine.particleOverhang = BOT_OVERHANG;
     const rainActive = State.settings.weather === "rain" && State.mode === "expanded" && State.view === "overview";
     const nightActive = State.settings.weather === "night" && State.mode === "expanded" && State.view === "overview";
-    if (rainActive || nightActive) {
+    const meadowActive = State.settings.weather === "meadow" && State.mode === "expanded" && State.view === "overview";
+    if (rainActive || nightActive || meadowActive) {
       const rect = this.islandRect();
       const insideCard =
         State.mouse.x >= rect.x &&
@@ -1561,8 +1563,8 @@ export class Island {
         this.engine.lookX = this.lookX();
         this.engine.lookY = this.lookY();
       } else {
-        const tx = nightActive ? State.nightWatchX : State.rainFishX;
-        const ty = nightActive ? State.nightWatchY : State.rainFishY;
+        const tx = nightActive ? State.nightWatchX : meadowActive ? State.meadowWatchX : State.rainFishX;
+        const ty = nightActive ? State.nightWatchY : meadowActive ? State.meadowWatchY : State.rainFishY;
         const dx = tx - this.botCx.value;
         const dy = ty - this.botCy.value;
         this.engine.lookX = Math.max(-1, Math.min(1, Math.atan2(dx, 200) / 0.62));

@@ -9,6 +9,7 @@ import { SnowEffect } from "../momo/snow";
 import { RainEffect } from "../momo/rain";
 import { SakuraEffect } from "../momo/sakura";
 import { NightEffect } from "../momo/night";
+import { MeadowEffect } from "../momo/meadow";
 import { buildWardrobe } from "./wardrobe";
 import type { Outfit, OutfitSelection } from "../momo/wardrobe";
 import { t, tl } from "../i18n/i18n";
@@ -116,11 +117,13 @@ function buildOverview(actions: ViewActions): ViewHost {
   const rainCanvas = h("canvas", { id: "rain-canvas" }) as HTMLCanvasElement;
   const sakuraCanvas = h("canvas", { id: "sakura-canvas" }) as HTMLCanvasElement;
   const nightCanvas = h("canvas", { id: "night-canvas" }) as HTMLCanvasElement;
-  const overviewCard = card(null, snowCanvas, rainCanvas, sakuraCanvas, nightCanvas, body);
+  const meadowCanvas = h("canvas", { id: "meadow-canvas" }) as HTMLCanvasElement;
+  const overviewCard = card(null, snowCanvas, rainCanvas, sakuraCanvas, nightCanvas, meadowCanvas, body);
   const snow = new SnowEffect(snowCanvas, overviewCard, pills);
   const rain = new RainEffect(rainCanvas, overviewCard, pills);
   const sakura = new SakuraEffect(sakuraCanvas, overviewCard, pills);
   const night = new NightEffect(nightCanvas, overviewCard, pills);
+  const meadow = new MeadowEffect(meadowCanvas, overviewCard, pills);
 
   let pillIds = "";
   let lastFocus: string | null = null;
@@ -132,14 +135,17 @@ function buildOverview(actions: ViewActions): ViewHost {
       const isRain = inOverview && State.settings.weather === "rain";
       const isSakura = inOverview && State.settings.weather === "sakura";
       const isNight = inOverview && State.settings.weather === "night";
+      const isMeadow = inOverview && State.settings.weather === "meadow";
       overviewCard.classList.toggle("rain-biome", isRain);
       overviewCard.classList.toggle("sakura-biome", isSakura);
       overviewCard.classList.toggle("night-biome", isNight);
+      overviewCard.classList.toggle("meadow-biome", isMeadow);
       if (inOverview) {
         if (State.settings.weather === "snow") {
           rain.clear();
           sakura.clear();
           night.clear();
+          meadow.clear();
           snow.tick(nowMs, !State.momoOnDesktop);
           return true;
         }
@@ -147,6 +153,7 @@ function buildOverview(actions: ViewActions): ViewHost {
           snow.clear();
           sakura.clear();
           night.clear();
+          meadow.clear();
           rain.tick(nowMs, !State.momoOnDesktop);
           const watch = rain.getWatchTarget();
           State.rainFishX = watch.x;
@@ -157,6 +164,7 @@ function buildOverview(actions: ViewActions): ViewHost {
           snow.clear();
           rain.clear();
           night.clear();
+          meadow.clear();
           sakura.tick(nowMs, !State.momoOnDesktop);
           return true;
         }
@@ -164,10 +172,22 @@ function buildOverview(actions: ViewActions): ViewHost {
           snow.clear();
           rain.clear();
           sakura.clear();
+          meadow.clear();
           night.tick(nowMs, !State.momoOnDesktop);
           const watch = night.getWatchTarget();
           State.nightWatchX = watch.x;
           State.nightWatchY = watch.y;
+          return true;
+        }
+        if (isMeadow) {
+          snow.clear();
+          rain.clear();
+          sakura.clear();
+          night.clear();
+          meadow.tick(nowMs, !State.momoOnDesktop);
+          const watch = meadow.getWatchTarget();
+          State.meadowWatchX = watch.x;
+          State.meadowWatchY = watch.y;
           return true;
         }
       }
@@ -175,6 +195,7 @@ function buildOverview(actions: ViewActions): ViewHost {
       rain.clear();
       sakura.clear();
       night.clear();
+      meadow.clear();
       return false;
     },
     sync() {

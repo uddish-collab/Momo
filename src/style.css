@@ -90,7 +90,8 @@ body {
 #snow-canvas,
 #rain-canvas,
 #sakura-canvas,
-#night-canvas {
+#night-canvas,
+#meadow-canvas {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -703,6 +704,12 @@ body {
 .card.rain-biome .pill,
 .card.night-biome .pill {
   background: rgba(255, 255, 255, 0.045);
+}
+
+.card.meadow-biome .pill {
+  background: rgba(14, 34, 62, 0.44);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
 .pill-wave-canvas {

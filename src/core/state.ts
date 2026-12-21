@@ -295,6 +295,9 @@ class AppState {
   /** Current coordinates of the shooting star or firefly in Night mode for Momo to watch. */
   nightWatchX = 180;
   nightWatchY = 64;
+  /** Current coordinates of the nearest butterfly in Meadow mode for Momo to watch. */
+  meadowWatchX = 180;
+  meadowWatchY = 48;
 
   settings: Settings = { ...DEFAULT_SETTINGS };
 
