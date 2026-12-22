@@ -6,6 +6,8 @@
 // single curved tufted wingback armchair on a small oval crimson-gold rug,
 // and warm ember-halo pill hover.
 
+import { BotEngine, hexToRGB } from "./engine";
+
 interface SmokeWisp {
   x: number;
   y: number;
@@ -17,6 +19,24 @@ interface SmokeWisp {
 interface PillEmberState {
   hovered: boolean;
   alpha: number;
+}
+
+interface BabyMomo {
+  engine: BotEngine;
+  bodySize: number;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  sleepy: boolean;
+  hopY: number;
+  hopV: number;
+  timer: number;
+  happyTimer: number;
+  lookTimer: number;
+  lookYaw: number;
+  lookPitch: number;
+  greetCooldown: number;
 }
 
 const SIM_W = 620;
@@ -39,6 +59,7 @@ export class HearthEffect {
   private cacheH = 0;
   private smoke: SmokeWisp[] = [];
   private pillStates: PillEmberState[] = [];
+  private babyMomos: BabyMomo[] = [];
   private lastMs = 0;
   private pointerX = -999;
   private pointerY = -999;
@@ -61,6 +82,40 @@ export class HearthEffect {
       r: 5.5 + r() * 6.5,
       phase: r() * Math.PI * 2,
     }));
+
+    // 7 Baby Momos warming up & roaming around the Hearth room
+    const specs: Array<{ hex: string; bodySize: number; x: number; y: number; sleepy: boolean }> = [
+      { hex: "#e08438", bodySize: 18, x: 278, y: 97, sleepy: false },   // orange
+      { hex: "#ebd4b0", bodySize: 17, x: 314, y: 99, sleepy: false },   // creamy
+      { hex: "#6ba3d6", bodySize: 17.5, x: 146, y: 98, sleepy: true },  // bluish
+      { hex: "#a78bd6", bodySize: 18, x: 174, y: 97, sleepy: false },   // lavender
+      { hex: "#e07b8a", bodySize: 17, x: 248, y: 99, sleepy: false },   // coral-rose
+      { hex: "#7ec49e", bodySize: 17.5, x: 372, y: 98, sleepy: true },  // sage-mint
+      { hex: "#ebb47a", bodySize: 16.5, x: 422, y: 99, sleepy: false }, // warm-peach
+    ];
+    this.babyMomos = specs.map((sp, idx) => {
+      const engine = new BotEngine();
+      engine.isMini = true;
+      engine.bodyColor = hexToRGB(sp.hex);
+      engine.setState(sp.sleepy ? "sleeping" : "idle", true);
+      return {
+        engine,
+        bodySize: sp.bodySize,
+        x: sp.x,
+        y: sp.y,
+        targetX: sp.x,
+        targetY: sp.y,
+        sleepy: sp.sleepy,
+        hopY: 0,
+        hopV: 0,
+        timer: 2.0 + idx * 1.3,
+        happyTimer: 0,
+        lookTimer: 0.8 + idx * 0.6,
+        lookYaw: sp.x < hx ? 0.6 : -0.6,
+        lookPitch: -0.2,
+        greetCooldown: 0,
+      };
+    });
 
     this.cardEl.addEventListener("mousemove", (e: MouseEvent) => {
       const rect = this.cardEl.getBoundingClientRect();
@@ -729,11 +784,155 @@ export class HearthEffect {
       ctx.fill();
     }
 
+    // 4. Baby Momos warming up around the fireplace (using authentic BotEngine)
+    for (const bm of this.babyMomos) {
+      bm.greetCooldown = Math.max(0, bm.greetCooldown - dt);
+      if (bm.happyTimer > 0) {
+        bm.happyTimer = Math.max(0, bm.happyTimer - dt);
+        if (bm.happyTimer === 0) {
+          bm.engine.eyeOverride = null;
+          bm.engine.eyeOverrideUntil = 0;
+          bm.engine.setState(bm.sleepy ? "sleeping" : "idle");
+        }
+      }
+
+      const distPtr = this.pointerActive
+        ? Math.hypot(this.pointerX - bm.x, this.pointerY - (bm.y - bm.bodySize * 0.5))
+        : 999;
+
+      if (distPtr < 26 && bm.hopY === 0 && bm.happyTimer <= 0) {
+        // Wake & jump happily when cursor hovers on them (happy eyes only, no green tint/particles)
+        bm.sleepy = false;
+        bm.hopV = 44;
+        bm.happyTimer = 1.1;
+        bm.timer = 3.5 + Math.random() * 2.5;
+        bm.engine.setState("idle");
+        bm.engine.eyeOverride = "happy";
+        bm.engine.eyeOverrideUntil = Number.POSITIVE_INFINITY;
+      }
+
+      if (distPtr < 58 && !bm.sleepy) {
+        bm.engine.tgYaw = Math.max(-1, Math.min(1, (this.pointerX - bm.x) / 28));
+        bm.engine.tgPitch = Math.max(-1, Math.min(1, (this.pointerY - (bm.y - bm.bodySize * 0.5)) / 24));
+      } else if (!bm.sleepy) {
+        // Randomly look here and there (flames, left/right, or up)
+        bm.lookTimer -= dt;
+        if (bm.lookTimer <= 0) {
+          bm.lookTimer = 1.3 + Math.random() * 1.6;
+          if (Math.random() < 0.45) {
+            bm.lookYaw = bm.x < hx ? 0.65 : -0.65;
+            bm.lookPitch = -0.25;
+          } else {
+            bm.lookYaw = (Math.random() - 0.5) * 1.7;
+            bm.lookPitch = (Math.random() - 0.5) * 0.7;
+          }
+        }
+        bm.engine.tgYaw = bm.lookYaw;
+        bm.engine.tgPitch = bm.lookPitch;
+      }
+
+      bm.timer -= dt;
+      if (bm.timer <= 0) {
+        if (bm.sleepy) {
+          // Wake up and wander to a random spot on the floor
+          bm.sleepy = false;
+          bm.engine.setState("idle");
+          bm.targetX = 142 + Math.random() * (w - 74 - 142);
+          bm.targetY = 92 + Math.random() * 10;
+          bm.timer = 2.8 + Math.random() * 3.2;
+          if (bm.hopY === 0) bm.hopV = 30;
+        } else if (Math.random() < 0.38) {
+          // Randomly curl up to sleep for a while
+          bm.sleepy = true;
+          bm.engine.setState("sleeping");
+          bm.timer = 4.0 + Math.random() * 5.0;
+        } else {
+          // Pick a new random direction across the whole floor
+          bm.targetX = 142 + Math.random() * (w - 74 - 142);
+          bm.targetY = 92 + Math.random() * 10;
+          bm.timer = 2.4 + Math.random() * 3.0;
+          if (bm.hopY === 0 && Math.random() < 0.6) {
+            bm.hopV = 30;
+          }
+        }
+      }
+
+      if (!bm.sleepy) {
+        const dx = bm.targetX - bm.x;
+        const dy = bm.targetY - bm.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 1.5) {
+          const step = Math.min(dist, 22 * dt);
+          bm.x += (dx / dist) * step;
+          bm.y += (dy / dist) * step;
+        }
+        if (bm.hopY > 0 || bm.hopV !== 0) {
+          bm.hopY += bm.hopV * dt;
+          bm.hopV -= 180 * dt;
+          if (bm.hopY <= 0) {
+            bm.hopY = 0;
+            bm.hopV = 0;
+          }
+        }
+      }
+
+      bm.engine.update(dt);
+    }
+
+    // 4b. Sibling reactions: when two awake Baby Momos pass near each other, they pause, look, and hop
+    for (let i = 0; i < this.babyMomos.length; i++) {
+      const a = this.babyMomos[i];
+      if (a.sleepy || a.greetCooldown > 0) continue;
+      for (let j = i + 1; j < this.babyMomos.length; j++) {
+        const b = this.babyMomos[j];
+        if (b.sleepy || b.greetCooldown > 0) continue;
+        if (Math.hypot(a.x - b.x, a.y - b.y) < 22) {
+          a.lookYaw = b.x >= a.x ? 0.7 : -0.7;
+          b.lookYaw = a.x >= b.x ? 0.7 : -0.7;
+          a.lookPitch = 0;
+          b.lookPitch = 0;
+          a.lookTimer = 1.2;
+          b.lookTimer = 1.2;
+          a.timer = Math.max(a.timer, 1.2);
+          b.timer = Math.max(b.timer, 1.2);
+          if (a.hopY === 0) a.hopV = 34;
+          if (b.hopY === 0) b.hopV = 34;
+          a.happyTimer = 0.8;
+          b.happyTimer = 0.8;
+          a.engine.eyeOverride = "happy";
+          a.engine.eyeOverrideUntil = Number.POSITIVE_INFINITY;
+          b.engine.eyeOverride = "happy";
+          b.engine.eyeOverrideUntil = Number.POSITIVE_INFINITY;
+          a.greetCooldown = 5.5;
+          b.greetCooldown = 5.5;
+        }
+      }
+    }
+
+    // Depth-sort by y so Momos in front naturally overlap ones behind
+    const orderedMomos = [...this.babyMomos].sort((a, b) => a.y - b.y);
+    for (const bm of orderedMomos) {
+      const shScale = Math.max(0.55, 1 - bm.hopY * 0.05);
+      ctx.fillStyle = "rgba(3, 3, 5, 0.48)";
+      ctx.beginPath();
+      ctx.ellipse(bm.x, bm.y + 0.5, bm.bodySize * 0.44 * shScale, bm.bodySize * 0.13 * shScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const boxSize = bm.bodySize / 0.6;
+      ctx.save();
+      ctx.translate(bm.x - boxSize / 2, bm.y - boxSize * 0.8 - bm.hopY);
+      bm.engine.draw(ctx, boxSize, boxSize);
+      ctx.restore();
+    }
+
     if (momoPresent) {
-      // Offset into island coordinates (overviewCard sits at left: 12, top: 42)
-      // and aim at the flames in the fireplace without clamping lookY straight down.
-      this.watchX = hx + 12;
-      this.watchY = 42 + (h - 44);
+      // Watch the flames by default, but glance over at any Baby Momo that hops or greets
+      const activeBaby = this.babyMomos.find((bm) => bm.hopY > 1.5 || bm.happyTimer > 0.25);
+      const targetX = activeBaby ? activeBaby.x + 12 : hx + 12;
+      const targetY = activeBaby ? 42 + (activeBaby.y - activeBaby.bodySize * 0.5) : 42 + (h - 44);
+      const k = Math.min(1, dt * 6);
+      this.watchX += (targetX - this.watchX) * k;
+      this.watchY += (targetY - this.watchY) * k;
     }
 
     // 6. Warm ember-halo following cursor inside hovered pills
