@@ -400,26 +400,66 @@ export class HearthEffect {
       }
     }
 
-    // Soft contact shadow under the crimson-gold oval rug
-    ctx.fillStyle = "rgba(4, 3, 5, 0.48)";
+    // Wide sweeping worn half-moon hearth rug tucked against the forged-steel plinth
+    const rugTop = h - 18;
+    ctx.fillStyle = "rgba(4, 3, 5, 0.55)";
     ctx.beginPath();
-    ctx.ellipse(hx, h - 9.3, 120, 10, 0, 0, Math.PI * 2);
+    ctx.ellipse(hx, rugTop + 0.5, 124, 16, 0, 0, Math.PI);
     ctx.fill();
 
-    // Small oval crimson-gold rug tucked cleanly beneath the hearth
-    const rg = ctx.createRadialGradient(hx, h - 10, 10, hx, h - 10, 118);
-    rg.addColorStop(0, "#5e1920");
-    rg.addColorStop(0.75, "#3d0f14");
-    rg.addColorStop(1, "#26080b");
+    const rg = ctx.createRadialGradient(hx, rugTop, 12, hx, rugTop, 122);
+    rg.addColorStop(0, "#631c22");
+    rg.addColorStop(0.58, "#381116");
+    rg.addColorStop(1, "#181115");
     ctx.fillStyle = rg;
     ctx.beginPath();
-    ctx.ellipse(hx, h - 10, 118, 9.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(hx, rugTop, 120, 15.2, 0, 0, Math.PI);
+    ctx.closePath();
     ctx.fill();
-    ctx.strokeStyle = "rgba(198, 152, 74, 0.46)";
-    ctx.lineWidth = 1;
+
+    ctx.strokeStyle = "rgba(180, 142, 78, 0.34)";
+    ctx.lineWidth = 0.9;
     ctx.beginPath();
-    ctx.ellipse(hx, h - 10, 112, 7.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(hx, rugTop, 113, 13.2, 0, 0.06, Math.PI - 0.06);
     ctx.stroke();
+
+    // Halved Oxblood & Charcoal Heraldry banners on the right-side wall only
+    const banners: Array<[number, number, number]> = [
+      [w - 106, 22, 62],
+      [w - 64, 20, 58],
+    ];
+    for (const [bx0, bw, bh] of banners) {
+      const top = 11;
+      // Wall shadow & forged-iron rod
+      ctx.fillStyle = "rgba(4, 5, 8, 0.48)";
+      ctx.fillRect(bx0 - bw / 2 + 2, top + 2, bw, bh - 4);
+      ctx.fillStyle = "#2b3240";
+      ctx.fillRect(bx0 - bw / 2 - 3.5, top - 1.5, bw + 7, 2.2);
+
+      // Halved two-tone medieval banner cloth with pointed hem
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(bx0 - bw / 2, top + 1);
+      ctx.lineTo(bx0 + bw / 2, top + 1);
+      ctx.lineTo(bx0 + bw / 2, top + bh - 8);
+      ctx.lineTo(bx0, top + bh);
+      ctx.lineTo(bx0 - bw / 2, top + bh - 8);
+      ctx.closePath();
+
+      ctx.save();
+      ctx.clip();
+      ctx.fillStyle = "#47121a";
+      ctx.fillRect(bx0 - bw / 2, top, bw / 2, bh + 4);
+      ctx.fillStyle = "#1b202b";
+      ctx.fillRect(bx0, top, bw / 2, bh + 4);
+      ctx.restore();
+
+      // Muted antique-bronze outline trim
+      ctx.strokeStyle = "rgba(180, 142, 78, 0.35)";
+      ctx.lineWidth = 0.8;
+      ctx.stroke();
+      ctx.restore();
+    }
 
     this.wallCache = off;
     this.cacheW = w;
@@ -500,20 +540,6 @@ export class HearthEffect {
     ctx.fillRect(cx - 61, 37, 122, 1.3);
     ctx.fillStyle = "rgba(255, 165, 90, 0.22)";
     ctx.fillRect(cx - 60, 42.5, 120, 0.9);
-    // Central Gothic iron escutcheon medallion on the hood
-    ctx.fillStyle = "#1b202b";
-    ctx.beginPath();
-    ctx.moveTo(cx, 18);
-    ctx.lineTo(cx + 8, 23);
-    ctx.lineTo(cx + 6, 33);
-    ctx.lineTo(cx, 37);
-    ctx.lineTo(cx - 6, 33);
-    ctx.lineTo(cx - 8, 23);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = "#485266";
-    ctx.lineWidth = 1;
-    ctx.stroke();
 
     // Thick stepped basalt & steel-bound hearth plinth at base
     const plinthG = ctx.createLinearGradient(0, h - 27, 0, h - 18);
