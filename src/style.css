@@ -2610,6 +2610,225 @@ input[type="range"]::-webkit-slider-thumb {
   pointer-events: none;
 }
 
+/* ── Games view ───────────────────────────────────────────────────────────── */
+
+.games-card {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.games-picker {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  height: 100%;
+}
+
+.games-pick-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+}
+
+.games-pick-card:hover {
+  background: rgba(255, 255, 255, 0.085);
+  border-color: rgba(255, 255, 255, 0.18);
+  transform: translateY(-1px);
+}
+
+.games-pick-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  border: 1px solid;
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  flex: 0 0 auto;
+}
+
+.games-pick-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.games-pick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.games-pick-title {
+  font: 600 12.5px var(--font);
+  color: var(--ink);
+}
+
+.games-card-best {
+  font: 500 10.5px var(--font);
+  color: var(--dim-2);
+  background: rgba(255, 255, 255, 0.06);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+.games-pick-desc {
+  font: 400 11px var(--font);
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.games-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+}
+
+.games-topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  flex: 0 0 26px;
+}
+
+.games-stage-title {
+  font: 600 12.5px var(--font);
+  color: var(--ink);
+}
+
+.games-pill {
+  font: 600 11px var(--font);
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.games-pill.dim {
+  color: var(--dim);
+  font-weight: 500;
+}
+
+.games-btn {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+  font: 500 11px var(--font);
+  padding: 3px 9px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.games-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.games-primary-btn {
+  border: 0;
+  background: #38bdf8;
+  color: #081018;
+  font: 600 11.5px var(--font);
+  padding: 5px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.games-primary-btn:hover {
+  filter: brightness(1.08);
+}
+
+.games-stage-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: #0d0f14;
+}
+
+.games-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.games-memory-grid {
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.games-mem-card {
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--dim);
+  font: 600 18px var(--font);
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+}
+
+.games-mem-card:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.games-mem-card.flipped {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: var(--ink);
+}
+
+.games-mem-card.matched {
+  background: rgba(74, 222, 128, 0.18);
+  border-color: rgba(74, 222, 128, 0.5);
+  color: #4ade80;
+}
+
+.games-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 11, 15, 0.78);
+  backdrop-filter: blur(6px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.games-overlay-title {
+  font: 700 16px var(--font);
+  color: var(--ink);
+}
+
+.games-overlay-sub {
+  font: 400 12px var(--font);
+  color: var(--dim);
+}
+
 /* ── Arabic: right to left ─────────────────────────────────────────────────────
    i18n.ts sets <html data-dir="rtl">. The text of the cards reads and aligns
    right to left; Momo, the pills, the header and the cards themselves keep

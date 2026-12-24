@@ -197,8 +197,8 @@ export function createDefaultPills(): AgentTask[] {
       isIntegration: false,
     },
     {
-      id: "pill1",
-      name: "pill1",
+      id: "games",
+      name: "Games",
       color: "#38BDF8",
       state: "idle",
       stepIndex: 0,

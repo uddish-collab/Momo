@@ -12,6 +12,7 @@ import { NightEffect } from "../momo/night";
 import { MeadowEffect } from "../momo/meadow";
 import { HearthEffect } from "../momo/hearth";
 import { buildWardrobe } from "./wardrobe";
+import { buildGames } from "./games";
 import type { Outfit, OutfitSelection } from "../momo/wardrobe";
 import { t, tl } from "../i18n/i18n";
 export interface ViewActions {
@@ -356,5 +357,6 @@ export function buildViews(
   map.set("confused", buildConfused());
   map.set("settings", buildSettings(actions));
   map.set("wardrobe", buildWardrobe(actions));
+  map.set("games", buildGames(actions));
   return map;
 }

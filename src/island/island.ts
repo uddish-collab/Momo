@@ -839,6 +839,11 @@ export class Island {
       collapse: () => this.collapse(),
       foldApproval: () => {},
       setFocus: (id) => {
+        if (id === "games") {
+          Sound.play("blip");
+          this.setView("games");
+          return;
+        }
         State.setFocus(id);
         Sound.play("blip");
       },
@@ -1029,6 +1034,9 @@ export class Island {
   }
 
   setView(view: IslandViewName) {
+    if (view === "overview" && State.focusId === "games") {
+      State.setFocus("momo");
+    }
     if (State.mode !== "expanded") {
       this.fsm.forceHome();
       State.view = view;

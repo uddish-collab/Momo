@@ -14,7 +14,7 @@ import type { Outfit } from "./wardrobe";
 
 export type EyeShape =
   | "pill" | "wide" | "dot" | "line" | "flat" | "happy" | "closed"
-  | "spiral" | "heart" | "star" | "tired" | "wink" | "cup";
+  | "spiral" | "heart" | "star" | "tired" | "wink" | "cup" | "angry";
 
 export type BadgeKind = "dots" | "bang" | "question" | "dot";
 
@@ -625,7 +625,7 @@ export class BotEngine {
     this.col = mix3(this.col, this.colT, 1 - Math.pow(0.002, dt));
 
     if (n > this.nextBlink) {
-      if (this.state !== "sleeping" && this.state !== "dizzy") {
+      if (this.state !== "sleeping" && this.state !== "dizzy" && this.permanentEye !== "angry") {
         this.blink();
         if (Math.random() < 0.22) setTimeout(() => this.blink(), 230);
       }
@@ -915,6 +915,17 @@ export class BotEngine {
         x.arc(0, 0, w * 0.45, 0, Math.PI * 2);
         x.fill();
         break;
+      case "angry": {
+        x.rotate(sd * 0.28);
+        x.beginPath();
+        x.moveTo(-w * 0.72, -h * 0.25);
+        x.lineTo(w * 0.72, -h * 0.25);
+        x.quadraticCurveTo(w * 0.72, h * 0.52, 0, h * 0.52);
+        x.quadraticCurveTo(-w * 0.72, h * 0.52, -w * 0.72, -h * 0.25);
+        x.closePath();
+        x.fill();
+        break;
+      }
       case "line":
         x.rotate(-sd * 0.2);
         roundRectPath(x, -w * 0.78, -w * 0.21, w * 1.56, w * 0.42, w * 0.21);
