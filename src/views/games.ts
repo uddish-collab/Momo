@@ -365,6 +365,7 @@ export function buildGames(actions: ViewActions): ViewHost {
   // Minimal island-matching Topbar + Stage DOM
   const backBtn = h("button", { class: "games-icon-btn", title: "All Games" }, svg(ICONS.chevronLeft, 13, { stroke: 2 }));
   const titleEl = h("span", { class: "games-stage-title" });
+  const levelEl = h("span", { class: "games-level-title", style: "display:none" });
   const fxPill1 = h("span", { class: "games-fx-pill", style: "display:none" });
   const fxPill2 = h("span", { class: "games-fx-pill", style: "display:none" });
   const fxPill3 = h("span", { class: "games-fx-pill", style: "display:none" });
@@ -384,6 +385,7 @@ export function buildGames(actions: ViewActions): ViewHost {
     fxPill2,
     fxPill3,
     fxPill4,
+    levelEl,
     h("div", { class: "grow" }),
     scoreEl,
     bestEl,
@@ -566,25 +568,34 @@ export function buildGames(actions: ViewActions): ViewHost {
     }
 
     if (activeGame === "starcatch") {
+      levelEl.style.display = "none";
       setPill(fxPill1, streak >= 3, `★ ${streak}x`, "color:#7DD3FC;background:rgba(56,189,248,0.16)");
       setPill(fxPill2, false);
       setPill(fxPill3, false);
       setPill(fxPill4, false);
     } else if (activeGame === "fruitslasher") {
+      levelEl.style.display = "none";
       setPill(fxPill1, fsFreezeT > 0, "❄ FREEZE", "color:#BAE6FD;background:rgba(56,189,248,0.2)");
       setPill(fxPill2, fsFrenzyT > 0, "🔥 FRENZY", "color:#FED7AA;background:rgba(249,115,22,0.22)");
       setPill(fxPill3, fsDoubleT > 0, "2× SCORE", "color:#FDE047;background:rgba(234,179,8,0.2)");
       setPill(fxPill4, false);
     } else if (activeGame === "brickbreaker") {
       const lv = BRICK_LEVELS[bbLevel];
-      setPill(fxPill1, true, `${bbLevel + 1} · ${lv.name}`, `color:${lv.accent};background:rgba(255,255,255,0.08)`);
-      setPill(fxPill2, bbWideT > 0, "↔ WIDE", "color:#4ADE80;background:rgba(74,222,128,0.18)");
-      setPill(fxPill3, bbFireT > 0, "🔥 FIERY", "color:#FB923C;background:rgba(249,115,22,0.2)");
-      setPill(fxPill4, bbSlowT > 0, "❄ SLOW", "color:#BAE6FD;background:rgba(56,189,248,0.2)");
+      levelEl.style.display = "inline-block";
+      levelEl.textContent = `${bbLevel + 1} · ${lv.name}`;
+      levelEl.style.color = lv.accent;
+      setPill(fxPill1, bbWideT > 0, "↔ WIDE", "color:#4ADE80;background:rgba(74,222,128,0.18)");
+      setPill(fxPill2, bbFireT > 0, "🔥 FIERY", "color:#FB923C;background:rgba(249,115,22,0.2)");
+      setPill(fxPill3, bbSlowT > 0, "❄ SLOW", "color:#BAE6FD;background:rgba(56,189,248,0.2)");
+      setPill(fxPill4, false);
     } else {
-      setPill(fxPill1, true, isGalagaChallenging(mgWave) ? `Challenging ${mgWave}` : `Stage ${mgWave}`, "color:#BAE6FD;background:rgba(56,189,248,0.16)");
-      setPill(fxPill2, mgDualT > 0 || mgDualPermanent, "DUAL FIGHTER", "color:#FDE047;background:rgba(234,179,8,0.2)");
-      setPill(fxPill3, mgRapidT > 0, "RAPID", "color:#4ADE80;background:rgba(74,222,128,0.18)");
+      const pal = GALAGA_PALETTES[(mgWave - 1) % GALAGA_PALETTES.length];
+      levelEl.style.display = "inline-block";
+      levelEl.textContent = isGalagaChallenging(mgWave) ? `Challenging ${mgWave}` : `Stage ${mgWave}`;
+      levelEl.style.color = isGalagaChallenging(mgWave) ? "#FACC15" : pal[0];
+      setPill(fxPill1, mgDualT > 0 || mgDualPermanent, "DUAL FIGHTER", "color:#FDE047;background:rgba(234,179,8,0.2)");
+      setPill(fxPill2, mgRapidT > 0, "RAPID", "color:#4ADE80;background:rgba(74,222,128,0.18)");
+      setPill(fxPill3, false);
       setPill(fxPill4, false);
     }
   }
