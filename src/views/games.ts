@@ -4,6 +4,7 @@ import { clear, h, svg } from "./dom";
 import { ICONS } from "./icons";
 import type { ViewActions, ViewHost } from "./views";
 import { State } from "../core/state";
+import { Sound } from "../core/sound";
 import { BotEngine, hexToRGB } from "../momo/engine";
 
 type GameId = "starcatch" | "fruitslasher" | "brickbreaker" | "momogalaga";
@@ -1423,6 +1424,7 @@ export function buildGames(actions: ViewActions): ViewHost {
         fsFruits.splice(i, 1);
         if (f.kind === "minimomo") {
           lives--;
+          Sound.play("annoyed");
           fsBlitz = 0;
           fsFlash = 0.65;
           burst(f.x, f.y, BABY_MOMO_HEX[f.momoIdx], 14);
@@ -1807,6 +1809,7 @@ export function buildGames(actions: ViewActions): ViewHost {
             f.kind !== "double"
           ) {
             lives--;
+            Sound.play("annoyed");
             fsBlitz = 0;
             pop(Math.max(24, Math.min(STAGE_W - 24, f.x)), STAGE_H - 18, "-1 ♥", "#F43F5E");
             updateHud();
@@ -2201,6 +2204,7 @@ export function buildGames(actions: ViewActions): ViewHost {
               bbMomos.splice(bi, 1);
               if (bbMomos.length === 0) {
                 lives--;
+                Sound.play("annoyed");
                 updateHud();
                 if (lives <= 0) endGame("Out of hearts");
                 else {
@@ -2734,6 +2738,7 @@ export function buildGames(actions: ViewActions): ViewHost {
               mgCaptured = true;
               lives--;
               mgInvulnT = 1.6;
+              playerBot.triggerEmote("annoyed", 0.55);
               pop(en.x, en.y + 20, "CAPTURED!", "#38BDF8");
               updateHud();
               if (lives <= 0) endGame(`Reached Stage ${mgWave}`);
@@ -2750,8 +2755,8 @@ export function buildGames(actions: ViewActions): ViewHost {
           mgEnemies.splice(i, 1);
           burst(mgShipX, STAGE_H - 18, "#EF4444", 16);
           mgWaves.push({ x: mgShipX, y: STAGE_H - 18, age: 0, col: "#EF4444" });
-          if (mgDualPermanent) { mgDualPermanent = false; mgInvulnT = 1.5; }
-          else { lives--; mgInvulnT = 1.6; }
+          if (mgDualPermanent) { mgDualPermanent = false; mgInvulnT = 1.5; Sound.play("annoyed"); }
+          else { lives--; mgInvulnT = 1.6; playerBot.triggerEmote("annoyed", 0.55); }
           updateHud();
           if (lives <= 0) endGame(`Reached Stage ${mgWave}`);
         }
@@ -2767,8 +2772,8 @@ export function buildGames(actions: ViewActions): ViewHost {
           mgELasers.splice(i, 1);
           burst(mgShipX, STAGE_H - 18, "#EF4444", 16);
           mgWaves.push({ x: mgShipX, y: STAGE_H - 18, age: 0, col: "#EF4444" });
-          if (mgDualPermanent) { mgDualPermanent = false; mgInvulnT = 1.5; }
-          else { lives--; mgInvulnT = 1.6; }
+          if (mgDualPermanent) { mgDualPermanent = false; mgInvulnT = 1.5; Sound.play("annoyed"); }
+          else { lives--; mgInvulnT = 1.6; playerBot.triggerEmote("annoyed", 0.55); }
           updateHud();
           if (lives <= 0) endGame(`Reached Stage ${mgWave}`);
         }
