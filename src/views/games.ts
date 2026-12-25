@@ -426,6 +426,7 @@ export function buildGames(actions: ViewActions): ViewHost {
   let gameOver = false;
   let victory = false;
   let countdown = 3.0;
+  let lastCountdownNum = 0;
   let parts: Particle[] = [];
   let pops: Popup[] = [];
   const keys = new Set<string>();
@@ -676,6 +677,8 @@ export function buildGames(actions: ViewActions): ViewHost {
     gameOver = false;
     victory = false;
     countdown = 3.0;
+    lastCountdownNum = 3;
+    Sound.playGameSfx("countdown");
     parts = [];
     pops = [];
     overlayEl.style.display = "none";
@@ -781,6 +784,7 @@ export function buildGames(actions: ViewActions): ViewHost {
   function endGame(reason: string) {
     if (gameOver || !activeGame) return;
     gameOver = true;
+    Sound.playGameSfx("gameover");
     if (activeGame === "starcatch" || activeGame === "brickbreaker") playerBot.setState("dizzy", true);
     const prevBest = bestScores[activeGame] ?? 0;
     const isNewBest = score > prevBest;
@@ -797,6 +801,7 @@ export function buildGames(actions: ViewActions): ViewHost {
   function triggerBrickVictory() {
     victory = true;
     gameOver = true;
+    Sound.playGameSfx("victory");
     score += 200;
     unlockVictoryOutfit();
     if (score > (bestScores.brickbreaker ?? 0)) {
@@ -828,6 +833,7 @@ export function buildGames(actions: ViewActions): ViewHost {
   }
 
   function spawnRipple(x: number, color: string) {
+    Sound.playGameSfx("splash");
     ripples.push({
       x: Math.max(16, Math.min(STAGE_W - 16, x)),
       y: WATER_Y + 6 + Math.random() * 6,
@@ -1435,13 +1441,16 @@ export function buildGames(actions: ViewActions): ViewHost {
         }
         if (f.kind === "freeze") {
           fsFreezeT = 4.5;
+          Sound.playGameSfx("powerup");
           pop(f.x, f.y - 12, "FREEZE!", "#7DD3FC");
         } else if (f.kind === "frenzy") {
           fsFrenzyT = 4.0;
           fsFrenzySpawnT = 0.05;
+          Sound.playGameSfx("powerup");
           pop(f.x, f.y - 12, "FRENZY!", "#FB923C");
         } else if (f.kind === "double") {
           fsDoubleT = 5.5;
+          Sound.playGameSfx("powerup");
           pop(f.x, f.y - 12, "2× SCORE!", "#FDE047");
         }
 
@@ -1451,7 +1460,8 @@ export function buildGames(actions: ViewActions): ViewHost {
         score += pts;
         fsCombo++;
         fsComboT = 0.24;
-        actions.blip();
+        if (crit) Sound.playGameSfx("combo");
+        else Sound.playGameSfx("slice");
 
         const jCol = JUICE_COLORS[f.kind];
         pop(f.x, f.y - 8, crit ? `CRITICAL +${pts}!` : `+${pts}`, crit ? "#FDE047" : jCol);
@@ -1581,7 +1591,7 @@ export function buildGames(actions: ViewActions): ViewHost {
               if (lives <= 0) endGame("Lost all 3 hearts");
             } else if (it.kind === "heart") {
               lives = Math.min(3, lives + 1);
-              actions.blip();
+              Sound.playGameSfx("powerup");
               playerBot.triggerEmote("love", 0.6);
               pop(it.x, it.y - 8, "+1 ♥", "#F472B6");
               burst(it.x, it.y, "#F472B6", 12);
@@ -1589,7 +1599,7 @@ export function buildGames(actions: ViewActions): ViewHost {
               score += 15;
               hasScored = true;
               streak++;
-              actions.blip();
+              Sound.playGameSfx("shootStar");
               playerBot.triggerEmote("happy", 0.55);
               pop(it.x, it.y - 8, "+15", "#38BDF8");
               burst(it.x, it.y, "#38BDF8", 14);
@@ -1597,7 +1607,7 @@ export function buildGames(actions: ViewActions): ViewHost {
               score += 5;
               hasScored = true;
               streak++;
-              actions.blip();
+              Sound.playGameSfx("star");
               playerBot.triggerEmote("happy", 0.4);
               pop(it.x, it.y - 8, "+5", "#FDE047");
               burst(it.x, it.y, "#FDE047", 9);
@@ -1771,6 +1781,7 @@ export function buildGames(actions: ViewActions): ViewHost {
             const blitzPts = fsBlitz >= 2 ? fsBlitz * 5 : 0;
             const total = fsCombo + blitzPts;
             score += total;
+            Sound.playGameSfx("combo");
             pop(
               STAGE_W / 2,
               34,
@@ -2138,9 +2149,9 @@ export function buildGames(actions: ViewActions): ViewHost {
             m.y += m.vy * sDt;
             m.angle += m.spin * sDt;
 
-            if (m.x - m.r < 0) { m.x = m.r; m.vx = Math.abs(m.vx); m.spin = (Math.random() - 0.5) * 8; }
-            if (m.x + m.r > STAGE_W) { m.x = STAGE_W - m.r; m.vx = -Math.abs(m.vx); m.spin = (Math.random() - 0.5) * 8; }
-            if (m.y - m.r < 0) { m.y = m.r; m.vy = Math.abs(m.vy); m.spin = -m.spin; }
+            if (m.x - m.r < 0) { m.x = m.r; m.vx = Math.abs(m.vx); m.spin = (Math.random() - 0.5) * 8; Sound.playGameSfx("bounce"); }
+            if (m.x + m.r > STAGE_W) { m.x = STAGE_W - m.r; m.vx = -Math.abs(m.vx); m.spin = (Math.random() - 0.5) * 8; Sound.playGameSfx("bounce"); }
+            if (m.y - m.r < 0) { m.y = m.r; m.vy = Math.abs(m.vy); m.spin = -m.spin; Sound.playGameSfx("bounce"); }
 
             if (m.vy > 0 && m.y + m.r >= padY && m.y - m.r <= padY + 8 && Math.abs(m.x - bbPadX) <= padW / 2 + m.r) {
               const hit = (m.x - bbPadX) / (padW / 2);
@@ -2150,7 +2161,7 @@ export function buildGames(actions: ViewActions): ViewHost {
               m.vy = -Math.cos(angle) * spd;
               m.y = padY - m.r - 0.5;
               m.spin = hit * 7 + padVx * 0.015;
-              actions.blip();
+              Sound.playGameSfx("bounce");
             }
 
             for (let i = bbBricks.length - 1; i >= 0; i--) {
@@ -2168,7 +2179,7 @@ export function buildGames(actions: ViewActions): ViewHost {
                 br.hp = bbFireT > 0 ? 0 : br.hp - 1;
                 br.flash = 0.14;
                 bbShakeT = 0.06;
-                actions.blip();
+                Sound.playGameSfx("brick");
                 if (br.hp <= 0) {
                   bbBricks.splice(i, 1);
                   score += 10;
@@ -2223,6 +2234,7 @@ export function buildGames(actions: ViewActions): ViewHost {
           }
           bbLevel++;
           score += 50;
+          Sound.playGameSfx("combo");
           buildBrickLevel();
           countdown = 3.0;
           bbMomos = [];
@@ -2236,7 +2248,7 @@ export function buildGames(actions: ViewActions): ViewHost {
           b.age += dt;
           if (Math.abs(b.x - bbPadX) <= padW / 2 + 12 && b.y >= padY - 6 && b.y <= padY + 12) {
             bbBuffs.splice(i, 1);
-            actions.blip();
+            Sound.playGameSfx("powerup");
             if (b.kind === "multi") {
               const base = bbMomos[0];
               if (base) {
@@ -2599,6 +2611,7 @@ export function buildGames(actions: ViewActions): ViewHost {
       mgFireT -= dt;
       if (mgFireT <= 0 && mgLasers.length < maxLasers && countdown <= 1.2) {
         mgFireT = mgRapidT > 0 ? 0.14 : 0.23;
+        Sound.playGameSfx("laser");
         if (dualActive) {
           mgLasers.push({ x: mgShipX - 13, y: STAGE_H - 28, vx: 0, vy: -300 });
           mgLasers.push({ x: mgShipX + 13, y: STAGE_H - 28, vx: 0, vy: -300 });
@@ -2619,6 +2632,7 @@ export function buildGames(actions: ViewActions): ViewHost {
           pick.beamT = 0;
           pick.diveStartX = pick.x;
           pick.diveStartY = pick.y;
+          Sound.playGameSfx("beam");
         } else {
           pick.state = "diving";
           pick.diveT = 0;
@@ -2643,6 +2657,7 @@ export function buildGames(actions: ViewActions): ViewHost {
             actions.blip();
             if (en.hp <= 0) {
               mgEnemies.splice(j, 1);
+              Sound.playGameSfx("explode");
               const diving = en.state === "diving" || en.state === "beam";
               const pts = en.kind === 2 ? (diving ? 400 : 150) : en.kind === 1 ? (diving ? 160 : 80) : (diving ? 100 : 50);
               score += pts;
@@ -2652,6 +2667,7 @@ export function buildGames(actions: ViewActions): ViewHost {
               if (en.hasCaptured && diving) {
                 mgCaptured = false;
                 mgDualPermanent = true;
+                Sound.playGameSfx("powerup");
                 pop(en.x, en.y - 12, "DUAL FIGHTER!", "#38BDF8");
               } else if (en.hasCaptured) {
                 mgCaptured = false;
@@ -2662,6 +2678,7 @@ export function buildGames(actions: ViewActions): ViewHost {
               }
               updateHud();
             } else {
+              actions.blip();
               en.hitOnce = true;
               en.col = "#22D3EE";
             }
@@ -2783,9 +2800,9 @@ export function buildGames(actions: ViewActions): ViewHost {
         const b = mgBuffs[i];
         b.y += b.vy * dt;
         b.age += dt;
-        if (Math.hypot(b.x - mgShipX, b.y - (STAGE_H - 20)) < 18) {
+        if (Math.hypot(b.x - mgShipX, b.y - (STAGE_H - 18)) < 18) {
           mgBuffs.splice(i, 1);
-          actions.blip();
+          Sound.playGameSfx("powerup");
           if (b.kind === "dual") {
             mgDualT = 8;
             pop(b.x, STAGE_H - 34, "DUAL FIGHTER!", "#FDE047");
@@ -2805,6 +2822,7 @@ export function buildGames(actions: ViewActions): ViewHost {
       if (mgEnemies.length === 0) {
         mgWave++;
         score += challenge ? 1000 : 200;
+        Sound.playGameSfx("combo");
         countdown = 2.6;
         spawnGalagaWave();
         updateHud();
@@ -2965,6 +2983,10 @@ export function buildGames(actions: ViewActions): ViewHost {
 
       if (countdown > 0 && !gameOver) {
         const n = Math.ceil(countdown);
+        if (n !== lastCountdownNum) {
+          lastCountdownNum = n;
+          Sound.playGameSfx("countdown");
+        }
         const frac = countdown - Math.floor(countdown);
         const scale = 0.88 + frac * 0.28;
         ctx.save();
@@ -2993,6 +3015,9 @@ export function buildGames(actions: ViewActions): ViewHost {
           ctx.fillText(activeGame === "fruitslasher" ? "Swipe to slice!" : "Get ready!", 0, 32);
         }
         ctx.restore();
+      } else if (lastCountdownNum > 0 && !gameOver) {
+        lastCountdownNum = 0;
+        Sound.playGameSfx("go");
       }
 
       return !gameOver || victory || parts.length > 0 || pops.length > 0 || ripples.length > 0 || fsHalves.length > 0 || fsSplatters.length > 0 || fsTrail.length > 0 || bbShards.length > 0 || mgWaves.length > 0;

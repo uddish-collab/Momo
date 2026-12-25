@@ -22,6 +22,23 @@ export const SOUND_NAMES = [
 
 export type SoundName = (typeof SOUND_NAMES)[number];
 
+export type GameSfxKind =
+  | "countdown"
+  | "go"
+  | "star"
+  | "shootStar"
+  | "splash"
+  | "slice"
+  | "combo"
+  | "bounce"
+  | "brick"
+  | "powerup"
+  | "laser"
+  | "explode"
+  | "beam"
+  | "victory"
+  | "gameover";
+
 class SoundEngine {
   enabled = true;
   volume = 0.12;
@@ -202,6 +219,97 @@ class SoundEngine {
       } catch {
         /* already stopped */
       }
+    }
+  }
+
+  /** Synthesizes crisp procedural Web Audio SFX for mini-games. */
+  playGameSfx(kind: GameSfxKind) {
+    if (!this.enabled || this.volume <= 0) return;
+    if (!this.ctx) void this.preload();
+    const ctx = this.ctx;
+    const master = this.master;
+    if (!ctx || !master) return;
+    if (ctx.state === "suspended") void ctx.resume();
+
+    const now = ctx.currentTime;
+    const tone = (
+      type: OscillatorType,
+      fStart: number,
+      fEnd: number,
+      dur: number,
+      gainPeak = 0.45,
+      delay = 0,
+    ) => {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = type;
+      const t0 = now + delay;
+      osc.frequency.setValueAtTime(fStart, t0);
+      if (fEnd !== fStart) osc.frequency.exponentialRampToValueAtTime(Math.max(20, fEnd), t0 + dur);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(gainPeak, t0 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      osc.connect(g);
+      g.connect(master);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.01);
+    };
+
+    switch (kind) {
+      case "countdown":
+        tone("sine", 520, 520, 0.09, 0.35);
+        break;
+      case "go":
+        tone("triangle", 880, 1175, 0.16, 0.45);
+        break;
+      case "star":
+        tone("sine", 880, 1320, 0.12, 0.4);
+        break;
+      case "shootStar":
+        tone("sine", 784, 784, 0.08, 0.35, 0);
+        tone("sine", 1046, 1046, 0.08, 0.38, 0.05);
+        tone("sine", 1568, 1760, 0.14, 0.42, 0.1);
+        break;
+      case "splash":
+        tone("sine", 420, 190, 0.1, 0.22);
+        break;
+      case "slice":
+        tone("triangle", 760, 260, 0.075, 0.35);
+        break;
+      case "combo":
+        tone("triangle", 523, 523, 0.08, 0.35, 0);
+        tone("triangle", 659, 659, 0.08, 0.38, 0.055);
+        tone("triangle", 784, 1046, 0.15, 0.45, 0.11);
+        break;
+      case "bounce":
+        tone("sine", 360, 440, 0.055, 0.3);
+        break;
+      case "brick":
+        tone("square", 620, 380, 0.07, 0.22);
+        break;
+      case "powerup":
+        tone("sine", 440, 880, 0.12, 0.38, 0);
+        tone("sine", 880, 1320, 0.15, 0.42, 0.09);
+        break;
+      case "laser":
+        tone("triangle", 860, 320, 0.06, 0.16);
+        break;
+      case "explode":
+        tone("sawtooth", 180, 48, 0.18, 0.28);
+        break;
+      case "beam":
+        tone("sine", 260, 390, 0.18, 0.2);
+        break;
+      case "victory":
+        tone("triangle", 523, 523, 0.1, 0.38, 0);
+        tone("triangle", 659, 659, 0.1, 0.38, 0.09);
+        tone("triangle", 784, 784, 0.1, 0.4, 0.18);
+        tone("triangle", 1046, 1046, 0.28, 0.48, 0.27);
+        break;
+      case "gameover":
+        tone("triangle", 420, 330, 0.14, 0.4, 0);
+        tone("triangle", 310, 210, 0.26, 0.42, 0.14);
+        break;
     }
   }
 }
