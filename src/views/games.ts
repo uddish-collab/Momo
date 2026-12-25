@@ -1,4 +1,4 @@
-// Games view — Games picker + Star Catcher (Game 1) + Fruit Slasher (Game 2).
+// Games view — Games picker + Star Catcher (1) + Fruit Slasher (2) + Brick Breaker (3).
 
 import { clear, h, svg } from "./dom";
 import { ICONS } from "./icons";
@@ -6,13 +6,14 @@ import type { ViewActions, ViewHost } from "./views";
 import { State } from "../core/state";
 import { BotEngine, hexToRGB } from "../momo/engine";
 
-type GameId = "starcatch" | "fruitslasher";
+type GameId = "starcatch" | "fruitslasher" | "brickbreaker";
 
 const BEST_STORAGE_KEY = "momo.games.best.v1";
 const LEGACY_STAR_KEY = "momo.games.starcatch.best.v1";
+const OUTFIT_UNLOCK_KEY = "momo.games.unlockedOutfit.v1";
 const STAGE_W = 596;
-const STAGE_H = 168;
-const WATER_Y = STAGE_H - 32;
+const STAGE_H = 208;
+const WATER_Y = STAGE_H - 36;
 const BOT_BOX = 52;
 
 type BestScores = Partial<Record<GameId, number>>;
@@ -36,6 +37,14 @@ function saveBest(id: GameId, score: number) {
     const all = loadAllBest();
     all[id] = score;
     localStorage.setItem(BEST_STORAGE_KEY, JSON.stringify(all));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function unlockVictoryOutfit() {
+  try {
+    localStorage.setItem(OUTFIT_UNLOCK_KEY, "1");
   } catch {
     // ignore storage errors
   }
@@ -207,6 +216,101 @@ interface JuiceSplatter {
   blobs: Array<{ dx: number; dy: number; r: number }>;
 }
 
+// ── Brick Breaker types (5 Color Levels: Black -> Red) ───────────────────────
+
+interface BrickLevel {
+  name: string;
+  accent: string;
+  skyTop: string;
+  skyBot: string;
+  glow: string;
+  rows: [string, string, string, string];
+}
+
+const BRICK_LEVELS: BrickLevel[] = [
+  { name: "Obsidian", accent: "#94A3B8", skyTop: "#06070A", skyBot: "#151821", glow: "rgba(148,163,184,0.14)", rows: ["#475569", "#334155", "#1E293B", "#64748B"] },
+  { name: "Emerald",  accent: "#34D399", skyTop: "#04120D", skyBot: "#0D2B20", glow: "rgba(52,211,153,0.15)", rows: ["#10B981", "#34D399", "#059669", "#6EE7B7"] },
+  { name: "Sapphire", accent: "#38BDF8", skyTop: "#040B1A", skyBot: "#0E224A", glow: "rgba(56,189,248,0.16)", rows: ["#2563EB", "#38BDF8", "#60A5FA", "#818CF8"] },
+  { name: "Amethyst", accent: "#C084FC", skyTop: "#0E071B", skyBot: "#24113D", glow: "rgba(192,132,252,0.16)", rows: ["#9333EA", "#A855F7", "#C084FC", "#E879F9"] },
+  { name: "Crimson",  accent: "#F43F5E", skyTop: "#140509", skyBot: "#360D16", glow: "rgba(244,63,94,0.18)", rows: ["#BE123C", "#E11D48", "#F43F5E", "#FB7185"] },
+];
+
+type BrickBuffKind = "multi" | "wide" | "fire" | "slow" | "heart";
+
+interface Brick {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hp: number;
+  maxHp: number;
+  color: string;
+  flash: number;
+}
+
+interface MomoBall {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  angle: number;
+  spin: number;
+  botIdx: number; // -1 = main playerBot, >=0 = babyBots[idx]
+  trail: Array<{ x: number; y: number }>;
+}
+
+interface FallingBuff {
+  x: number;
+  y: number;
+  vy: number;
+  age: number;
+  kind: BrickBuffKind;
+}
+
+interface BrickShard {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  s: number;
+  rot: number;
+  vr: number;
+  life: number;
+  max: number;
+  color: string;
+}
+
+interface FireworkRocket {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  fuse: number;
+  pal: [string, string];
+}
+
+interface FireworkSpark {
+  x: number;
+  y: number;
+  px: number;
+  py: number;
+  vx: number;
+  vy: number;
+  life: number;
+  max: number;
+  col: string;
+  r: number;
+}
+
+const FW_PALETTES: Array<[string, string]> = [
+  ["#FEF08A", "#FB923C"],
+  ["#BAE6FD", "#38BDF8"],
+  ["#FBCFE8", "#F472B6"],
+  ["#DDD6FE", "#A78BFA"],
+  ["#A7F3D0", "#34D399"],
+];
+
 export function buildGames(actions: ViewActions): ViewHost {
   let bestScores = loadAllBest();
   let lastTickMs = 0;
@@ -226,7 +330,6 @@ export function buildGames(actions: ViewActions): ViewHost {
   fieryBot.eyeOverride = "angry";
   fieryBot.eyeOverrideUntil = Number.POSITIVE_INFINITY;
 
-  // Authentic Hearth Baby Momo BotEngine instances (replaces bombs in Fruit Slasher)
   const babyBots = BABY_MOMO_HEX.map((hex) => {
     const bot = new BotEngine();
     bot.isMini = true;
@@ -235,69 +338,38 @@ export function buildGames(actions: ViewActions): ViewHost {
     return bot;
   });
 
-  // Picker DOM
+  // Clean Picker DOM (icon + title only, no captions or Best badges)
   const pickerEl = h("div", { class: "games-picker" });
   function renderPicker() {
     clear(pickerEl);
-    const starBest = bestScores.starcatch ?? 0;
-    const slashBest = bestScores.fruitslasher ?? 0;
-
-    const starCard = h(
-      "button",
-      { class: "games-pick-card", onclick: () => { actions.blip(); enterGame("starcatch"); } },
-      h("div", {
-        class: "games-pick-icon",
-        style: "color:#F5A524;background:rgba(245,165,36,0.14);border-color:rgba(245,165,36,0.35)",
-        text: "★",
-      }),
-      h(
-        "div",
-        { class: "games-pick-info" },
+    const entries: Array<{ id: GameId; title: string; icon: string; style: string }> = [
+      { id: "starcatch", title: "Star Catcher", icon: "★", style: "color:#F5A524;background:rgba(245,165,36,0.14);border-color:rgba(245,165,36,0.35)" },
+      { id: "fruitslasher", title: "Fruit Slasher", icon: "🍉", style: "color:#F43F5E;background:rgba(244,63,94,0.14);border-color:rgba(244,63,94,0.35)" },
+      { id: "brickbreaker", title: "Brick Breaker", icon: "🧱", style: "color:#38BDF8;background:rgba(56,189,248,0.14);border-color:rgba(56,189,248,0.35)" },
+    ];
+    for (const g of entries) {
+      pickerEl.append(
         h(
-          "div",
-          { class: "games-pick-head" },
-          h("span", { class: "games-pick-title", text: "Star Catcher" }),
-          h("span", { class: "games-card-best", text: starBest > 0 ? `Best: ${starBest}` : "Ready" }),
+          "button",
+          { class: "games-pick-card", onclick: () => { actions.blip(); enterGame(g.id); } },
+          h("div", { class: "games-pick-icon", style: g.style, text: g.icon }),
+          h("span", { class: "games-pick-title", text: g.title }),
         ),
-        h("div", { class: "games-pick-desc", text: "Catch stars (+5) & shooting stars (+15), dodge fiery Momos" }),
-      ),
-    );
-
-    const slashCard = h(
-      "button",
-      { class: "games-pick-card", onclick: () => { actions.blip(); enterGame("fruitslasher"); } },
-      h("div", {
-        class: "games-pick-icon",
-        style: "color:#F43F5E;background:rgba(244,63,94,0.14);border-color:rgba(244,63,94,0.35)",
-        text: "🍉",
-      }),
-      h(
-        "div",
-        { class: "games-pick-info" },
-        h(
-          "div",
-          { class: "games-pick-head" },
-          h("span", { class: "games-pick-title", text: "Fruit Slasher" }),
-          h("span", { class: "games-card-best", text: slashBest > 0 ? `Best: ${slashBest}` : "Ready" }),
-        ),
-        h("div", { class: "games-pick-desc", text: "Swipe to slice fruits, combos & power bananas — spare Baby Momos" }),
-      ),
-    );
-
-    pickerEl.append(starCard, slashCard);
+      );
+    }
   }
   renderPicker();
 
   // Minimal island-matching Topbar + Stage DOM
   const backBtn = h("button", { class: "games-icon-btn", title: "All Games" }, svg(ICONS.chevronLeft, 13, { stroke: 2 }));
   const titleEl = h("span", { class: "games-stage-title" });
-  const fxFreezeBadge = h("span", { class: "games-fx-pill", style: "display:none;color:#BAE6FD;background:rgba(56,189,248,0.2)", text: "❄ FREEZE" });
-  const fxFrenzyBadge = h("span", { class: "games-fx-pill", style: "display:none;color:#FED7AA;background:rgba(249,115,22,0.22)", text: "🔥 FRENZY" });
-  const fxDoubleBadge = h("span", { class: "games-fx-pill", style: "display:none;color:#FDE047;background:rgba(234,179,8,0.2)", text: "2× SCORE" });
-  const streakBadge = h("span", { class: "games-fx-pill", style: "display:none;color:#7DD3FC;background:rgba(56,189,248,0.16)" });
+  const fxPill1 = h("span", { class: "games-fx-pill", style: "display:none" });
+  const fxPill2 = h("span", { class: "games-fx-pill", style: "display:none" });
+  const fxPill3 = h("span", { class: "games-fx-pill", style: "display:none" });
+  const fxPill4 = h("span", { class: "games-fx-pill", style: "display:none" });
 
   const scoreEl = h("span", { class: "games-score", text: "0" });
-  const bestEl = h("span", { class: "games-best", text: "Best 0" });
+  const bestEl = h("span", { class: "games-best", text: "Best —" });
   const heartsEl = h("div", { class: "games-hearts" });
   const restartBtn = h("button", { class: "games-icon-btn", title: "Restart" }, svg(ICONS.arrowClockwise, 13, { stroke: 2 }));
 
@@ -306,10 +378,10 @@ export function buildGames(actions: ViewActions): ViewHost {
     { class: "games-topbar" },
     backBtn,
     titleEl,
-    streakBadge,
-    fxFreezeBadge,
-    fxFrenzyBadge,
-    fxDoubleBadge,
+    fxPill1,
+    fxPill2,
+    fxPill3,
+    fxPill4,
     h("div", { class: "grow" }),
     scoreEl,
     bestEl,
@@ -329,8 +401,8 @@ export function buildGames(actions: ViewActions): ViewHost {
   const stageEl = h("div", { class: "games-stage", style: "display:none" }, topBar, stageWrap);
   const root = h("div", { class: "view games" }, h("div", { class: "card games-card" }, pickerEl, stageEl));
 
-  // Scenic sky data for Star Catcher
-  const bgStars = Array.from({ length: 85 }, (_, i) => ({
+  // Shared scenic sky data (used in Star Catcher + Victory Screen)
+  const bgStars = Array.from({ length: 92 }, (_, i) => ({
     x: Math.random() * STAGE_W,
     y: Math.random() * (WATER_Y - 14),
     r: i % 11 === 0 ? 1.3 : 0.4 + Math.random() * 0.85,
@@ -350,6 +422,7 @@ export function buildGames(actions: ViewActions): ViewHost {
   let lives = 3;
   let lastHearts = -1;
   let gameOver = false;
+  let victory = false;
   let countdown = 3.0;
   let parts: Particle[] = [];
   let pops: Popup[] = [];
@@ -382,6 +455,32 @@ export function buildGames(actions: ViewActions): ViewHost {
   let fsDoubleT = 0;
   let fsFlash = 0;
 
+  // Brick Breaker state
+  let bbLevel = 0;
+  let bbPadX = STAGE_W / 2;
+  let bbTargetPadX = STAGE_W / 2;
+  let bbPrevPadX = STAGE_W / 2;
+  let bbWideT = 0;
+  let bbFireT = 0;
+  let bbSlowT = 0;
+  let bbShakeT = 0;
+  let bbBricks: Brick[] = [];
+  let bbMomos: MomoBall[] = [];
+  let bbBuffs: FallingBuff[] = [];
+  let bbShards: BrickShard[] = [];
+  let fwRockets: FireworkRocket[] = [];
+  let fwSparks: FireworkSpark[] = [];
+  let fwFlashes: Array<{ x: number; y: number; col: string; a: number }> = [];
+  let fwSpawnT = 0.1;
+
+  function setPill(el: HTMLElement, show: boolean, text = "", style = "") {
+    el.style.display = show ? "inline-block" : "none";
+    if (show) {
+      el.textContent = text;
+      if (style) el.setAttribute("style", `display:inline-block;${style}`);
+    }
+  }
+
   function updateHud() {
     if (!activeGame) return;
     const best = bestScores[activeGame] ?? 0;
@@ -391,18 +490,62 @@ export function buildGames(actions: ViewActions): ViewHost {
       lastHearts = lives;
       renderHearts(heartsEl, lives, 3);
     }
+
     if (activeGame === "starcatch") {
-      streakBadge.style.display = streak >= 3 ? "inline-block" : "none";
-      if (streak >= 3) streakBadge.textContent = `★ ${streak}x`;
-      fxFreezeBadge.style.display = "none";
-      fxFrenzyBadge.style.display = "none";
-      fxDoubleBadge.style.display = "none";
+      setPill(fxPill1, streak >= 3, `★ ${streak}x`, "color:#7DD3FC;background:rgba(56,189,248,0.16)");
+      setPill(fxPill2, false);
+      setPill(fxPill3, false);
+      setPill(fxPill4, false);
+    } else if (activeGame === "fruitslasher") {
+      setPill(fxPill1, fsFreezeT > 0, "❄ FREEZE", "color:#BAE6FD;background:rgba(56,189,248,0.2)");
+      setPill(fxPill2, fsFrenzyT > 0, "🔥 FRENZY", "color:#FED7AA;background:rgba(249,115,22,0.22)");
+      setPill(fxPill3, fsDoubleT > 0, "2× SCORE", "color:#FDE047;background:rgba(234,179,8,0.2)");
+      setPill(fxPill4, false);
     } else {
-      streakBadge.style.display = "none";
-      fxFreezeBadge.style.display = fsFreezeT > 0 ? "inline-block" : "none";
-      fxFrenzyBadge.style.display = fsFrenzyT > 0 ? "inline-block" : "none";
-      fxDoubleBadge.style.display = fsDoubleT > 0 ? "inline-block" : "none";
+      const lv = BRICK_LEVELS[bbLevel];
+      setPill(fxPill1, true, `${bbLevel + 1} · ${lv.name}`, `color:${lv.accent};background:rgba(255,255,255,0.08)`);
+      setPill(fxPill2, bbWideT > 0, "↔ WIDE", "color:#4ADE80;background:rgba(74,222,128,0.18)");
+      setPill(fxPill3, bbFireT > 0, "🔥 FIERY", "color:#FB923C;background:rgba(249,115,22,0.2)");
+      setPill(fxPill4, bbSlowT > 0, "❄ SLOW", "color:#BAE6FD;background:rgba(56,189,248,0.2)");
     }
+  }
+
+  function buildBrickLevel() {
+    bbBricks = [];
+    const lv = BRICK_LEVELS[bbLevel];
+    const cols = 10;
+    const bw = 50;
+    const bh = 12;
+    const gap = 5;
+    const startX = (STAGE_W - (cols * bw + (cols - 1) * gap)) / 2;
+    for (let r = 0; r < 4; r++) {
+      for (let col = 0; col < cols; col++) {
+        if (bbLevel === 1 && r === 3 && (col < 2 || col > 7)) continue;
+        if (bbLevel === 2 && (r + col) % 2 === 1 && r === 3) continue;
+        const hp = (r === 0 && bbLevel >= 2) || (bbLevel === 4 && r <= 1) ? 2 : 1;
+        bbBricks.push({
+          x: startX + col * (bw + gap),
+          y: 16 + r * (bh + 5),
+          w: bw,
+          h: bh,
+          hp,
+          maxHp: hp,
+          color: lv.rows[r],
+          flash: 0,
+        });
+      }
+    }
+  }
+
+  function spawnMomoBall(
+    x = bbPadX,
+    y = STAGE_H - 26,
+    vx = (Math.random() < 0.5 ? -1 : 1) * 108,
+    vy = -172,
+    botIdx = -1,
+    r = 9.5,
+  ) {
+    bbMomos.push({ x, y, vx, vy, r, angle: 0, spin: (Math.random() - 0.5) * 3, botIdx, trail: [] });
   }
 
   function resetGame() {
@@ -410,10 +553,13 @@ export function buildGames(actions: ViewActions): ViewHost {
     lives = 3;
     lastHearts = -1;
     gameOver = false;
+    victory = false;
     countdown = 3.0;
     parts = [];
     pops = [];
     overlayEl.style.display = "none";
+    overlayEl.style.background = "";
+    overlayEl.style.backdropFilter = "";
     State.lastActivity = performance.now();
 
     if (activeGame === "starcatch") {
@@ -444,6 +590,25 @@ export function buildGames(actions: ViewActions): ViewHost {
       fsDoubleT = 0;
       fsFlash = 0;
       canvas.style.cursor = "crosshair";
+    } else if (activeGame === "brickbreaker") {
+      bbLevel = 0;
+      bbPadX = STAGE_W / 2;
+      bbTargetPadX = STAGE_W / 2;
+      bbPrevPadX = STAGE_W / 2;
+      bbWideT = 0;
+      bbFireT = 0;
+      bbSlowT = 0;
+      bbShakeT = 0;
+      bbMomos = [];
+      bbBuffs = [];
+      bbShards = [];
+      fwRockets = [];
+      fwSparks = [];
+      fwFlashes = [];
+      playerBot.setState("idle", true);
+      buildBrickLevel();
+      spawnMomoBall();
+      canvas.style.cursor = "default";
     }
     updateHud();
     State.notify();
@@ -451,7 +616,7 @@ export function buildGames(actions: ViewActions): ViewHost {
 
   function enterGame(id: GameId) {
     activeGame = id;
-    titleEl.textContent = id === "starcatch" ? "Star Catcher" : "Fruit Slasher";
+    titleEl.textContent = id === "starcatch" ? "Star Catcher" : id === "fruitslasher" ? "Fruit Slasher" : "Brick Breaker";
     pickerEl.style.display = "none";
     stageEl.style.display = "flex";
     resetGame();
@@ -460,6 +625,7 @@ export function buildGames(actions: ViewActions): ViewHost {
   function exitToPicker() {
     activeGame = null;
     gameOver = false;
+    victory = false;
     overlayEl.style.display = "none";
     stageEl.style.display = "none";
     pickerEl.style.display = "grid";
@@ -471,7 +637,7 @@ export function buildGames(actions: ViewActions): ViewHost {
   function endGame(reason: string) {
     if (gameOver || !activeGame) return;
     gameOver = true;
-    if (activeGame === "starcatch") playerBot.setState("dizzy", true);
+    if (activeGame === "starcatch" || activeGame === "brickbreaker") playerBot.setState("dizzy", true);
     const prevBest = bestScores[activeGame] ?? 0;
     const isNewBest = score > prevBest;
     if (isNewBest) {
@@ -481,6 +647,27 @@ export function buildGames(actions: ViewActions): ViewHost {
     updateHud();
     overlayTitle.textContent = isNewBest && score > 0 ? "New Best!" : "Game Over";
     overlaySub.textContent = `${reason} · Score: ${score}`;
+    overlayEl.style.display = "flex";
+  }
+
+  function triggerBrickVictory() {
+    victory = true;
+    gameOver = true;
+    score += 200;
+    unlockVictoryOutfit();
+    if (score > (bestScores.brickbreaker ?? 0)) {
+      bestScores.brickbreaker = score;
+      saveBest("brickbreaker", score);
+    }
+    fwRockets = [];
+    fwSparks = [];
+    fwFlashes = [];
+    fwSpawnT = 0.08;
+    updateHud();
+    overlayTitle.textContent = "Victory!";
+    overlaySub.textContent = "Check your wardrobe, you've unlocked a new outfit.";
+    overlayEl.style.background = "rgba(4, 7, 16, 0.32)";
+    overlayEl.style.backdropFilter = "none";
     overlayEl.style.display = "flex";
   }
 
@@ -506,7 +693,7 @@ export function buildGames(actions: ViewActions): ViewHost {
     });
   }
 
-  // ── Star Catcher drawing helpers ───────────────────────────────────────────
+  // ── Shared Night Mirror Lake Renderer (Star Catcher + Victory Screen) ──────
 
   function traceRidge(ctx: CanvasRenderingContext2D, pts: ReadonlyArray<readonly [number, number]>, baseY: number, scaleY = 1) {
     ctx.beginPath();
@@ -570,6 +757,160 @@ export function buildGames(actions: ViewActions): ViewHost {
     ctx.restore();
   }
 
+  function drawNightMirrorLake(ctx: CanvasRenderingContext2D, dt: number, t: number, withFlashes: boolean) {
+    const mx = 486;
+    const moonY = 34;
+
+    const sky = ctx.createLinearGradient(0, 0, 0, WATER_Y);
+    sky.addColorStop(0, "#030612");
+    sky.addColorStop(0.42, "#091430");
+    sky.addColorStop(0.78, "#142754");
+    sky.addColorStop(1, "#223D73");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, STAGE_W, WATER_Y);
+
+    const neb = ctx.createRadialGradient(STAGE_W * 0.32, 36, 8, STAGE_W * 0.32, 36, 220);
+    neb.addColorStop(0, "rgba(125, 211, 252, 0.12)");
+    neb.addColorStop(0.5, "rgba(167, 139, 250, 0.06)");
+    neb.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = neb;
+    ctx.fillRect(0, 0, STAGE_W, WATER_Y);
+
+    for (const s of bgStars) {
+      const a = 0.25 + 0.65 * (0.5 + 0.5 * Math.sin(t * s.s + s.p));
+      ctx.globalAlpha = a;
+      ctx.fillStyle = s.tint;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+      if (s.sparkle && a > 0.68) {
+        ctx.strokeStyle = s.tint;
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        ctx.moveTo(s.x - 3.5, s.y);
+        ctx.lineTo(s.x + 3.5, s.y);
+        ctx.moveTo(s.x, s.y - 3.5);
+        ctx.lineTo(s.x, s.y + 3.5);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    const halo = ctx.createRadialGradient(mx, moonY, 8, mx, moonY, 56);
+    halo.addColorStop(0, "rgba(254, 249, 195, 0.94)");
+    halo.addColorStop(0.24, "rgba(254, 243, 199, 0.26)");
+    halo.addColorStop(0.6, "rgba(147, 197, 253, 0.08)");
+    halo.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(mx, moonY, 56, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#FEF9C3";
+    ctx.beginPath();
+    ctx.arc(mx, moonY, 12.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(180, 170, 130, 0.22)";
+    ctx.beginPath();
+    ctx.arc(mx - 3, moonY - 2, 3.2, 0, Math.PI * 2);
+    ctx.arc(mx + 4, moonY + 3, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (const cl of clouds) {
+      cl.x = (cl.x + cl.vx * dt) % (STAGE_W + 160);
+      drawGhibliCloudBank(ctx, cl.x - 80, cl.y, cl.lobes, cl.alpha, mx, moonY);
+    }
+
+    if (withFlashes) {
+      for (let i = fwFlashes.length - 1; i >= 0; i--) {
+        const fl = fwFlashes[i];
+        fl.a -= dt * 1.7;
+        if (fl.a <= 0) {
+          fwFlashes.splice(i, 1);
+          continue;
+        }
+        const fg = ctx.createRadialGradient(fl.x, fl.y, 4, fl.x, fl.y, 130);
+        fg.addColorStop(0, fl.col + "38");
+        fg.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = fg;
+        ctx.fillRect(0, 0, STAGE_W, WATER_Y);
+      }
+    }
+
+    const farGrad = ctx.createLinearGradient(0, WATER_Y - 38, 0, WATER_Y);
+    farGrad.addColorStop(0, "#1D3466");
+    farGrad.addColorStop(1, "#0E1C3D");
+    ctx.fillStyle = farGrad;
+    traceRidge(ctx, FAR_PEAKS, WATER_Y, 1);
+    ctx.fill();
+
+    const mist1 = ctx.createLinearGradient(0, WATER_Y - 22, 0, WATER_Y);
+    mist1.addColorStop(0, "rgba(147, 197, 253, 0)");
+    mist1.addColorStop(1, "rgba(147, 197, 253, 0.14)");
+    ctx.fillStyle = mist1;
+    ctx.fillRect(0, WATER_Y - 22, STAGE_W, 22);
+
+    const midGrad = ctx.createLinearGradient(0, WATER_Y - 26, 0, WATER_Y);
+    midGrad.addColorStop(0, "#12234A");
+    midGrad.addColorStop(1, "#09132B");
+    ctx.fillStyle = midGrad;
+    traceRidge(ctx, MID_PEAKS, WATER_Y, 1);
+    ctx.fill();
+
+    ctx.fillStyle = "#050B1C";
+    traceRidge(ctx, NEAR_PEAKS, WATER_Y, 1);
+    ctx.fill();
+
+    const water = ctx.createLinearGradient(0, WATER_Y, 0, STAGE_H);
+    water.addColorStop(0, "#122752");
+    water.addColorStop(0.35, "#0B1938");
+    water.addColorStop(1, "#030712");
+    ctx.fillStyle = water;
+    ctx.fillRect(0, WATER_Y, STAGE_W, STAGE_H - WATER_Y);
+
+    ctx.fillStyle = "rgba(4, 8, 20, 0.55)";
+    traceRidge(ctx, FAR_PEAKS, WATER_Y, -0.58);
+    ctx.fill();
+    ctx.fillStyle = "rgba(3, 6, 15, 0.65)";
+    traceRidge(ctx, MID_PEAKS, WATER_Y, -0.55);
+    ctx.fill();
+
+    const refGlow = ctx.createRadialGradient(mx, WATER_Y + 12, 2, mx, WATER_Y + 16, 44);
+    refGlow.addColorStop(0, "rgba(254, 249, 195, 0.34)");
+    refGlow.addColorStop(0.45, "rgba(186, 230, 253, 0.14)");
+    refGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = refGlow;
+    ctx.fillRect(mx - 48, WATER_Y, 96, STAGE_H - WATER_Y);
+
+    ctx.save();
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = "#FEF9C3";
+    ctx.beginPath();
+    ctx.ellipse(mx, WATER_Y + 9, 11, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    for (let i = 0; i < 14; i++) {
+      const ry = WATER_Y + 1.5 + i * 2.1;
+      const taper = 1 - i / 16;
+      const rx = mx + Math.sin(t * 2.1 + i * 1.7) * (1.5 + i * 0.18);
+      const rw = Math.max(1.8, (13 * taper) + Math.sin(t * 2.8 + i * 1.3) * 2.2);
+      const alpha = (0.38 * taper) * (0.72 + 0.28 * Math.sin(t * 3.4 + i * 2.1));
+      ctx.fillStyle = i % 3 === 0
+        ? `rgba(186, 230, 253, ${Math.max(0.03, alpha * 0.8)})`
+        : `rgba(254, 249, 195, ${Math.max(0.04, alpha)})`;
+      ctx.beginPath();
+      ctx.ellipse(rx, ry, rw, 0.7, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.strokeStyle = "rgba(186, 230, 253, 0.18)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, WATER_Y);
+    ctx.lineTo(STAGE_W, WATER_Y);
+    ctx.stroke();
+  }
+
   function drawStar(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, rot: number, color: string, glow: string) {
     ctx.save();
     ctx.translate(x, y);
@@ -589,16 +930,16 @@ export function buildGames(actions: ViewActions): ViewHost {
     ctx.restore();
   }
 
-  function drawFieryAura(ctx: CanvasRenderingContext2D, x: number, y: number, t: number) {
+  function drawFieryAura(ctx: CanvasRenderingContext2D, x: number, y: number, t: number, radius = 26) {
     ctx.save();
     ctx.translate(x, y);
-    const aura = ctx.createRadialGradient(0, -2, 4, 0, -2, 26);
+    const aura = ctx.createRadialGradient(0, -2, 4, 0, -2, radius);
     aura.addColorStop(0, "rgba(251, 146, 60, 0.55)");
     aura.addColorStop(0.55, "rgba(239, 68, 68, 0.25)");
     aura.addColorStop(1, "rgba(239, 68, 68, 0)");
     ctx.fillStyle = aura;
     ctx.beginPath();
-    ctx.arc(0, -2, 26, 0, Math.PI * 2);
+    ctx.arc(0, -2, radius, 0, Math.PI * 2);
     ctx.fill();
 
     for (let i = -2; i <= 2; i++) {
@@ -615,49 +956,6 @@ export function buildGames(actions: ViewActions): ViewHost {
   }
 
   // ── Fruit Slasher helpers ──────────────────────────────────────────────────
-
-  function spawnFruitWave() {
-    const n = 1 + Math.floor(Math.random() * 3) + (score > 30 ? 1 : 0);
-    for (let i = 0; i < n; i++) {
-      const roll = Math.random();
-      const kind: SlashFruitKind =
-        roll < 0.18
-          ? "minimomo"
-          : roll < 0.24
-            ? POWER_BANANAS[Math.floor(Math.random() * POWER_BANANAS.length)]
-            : NORMAL_FRUITS[Math.floor(Math.random() * NORMAL_FRUITS.length)];
-      const x = 64 + Math.random() * (STAGE_W - 128);
-      fsFruits.push({
-        kind,
-        x,
-        y: STAGE_H + 18,
-        vx: (STAGE_W / 2 - x) * (0.28 + Math.random() * 0.35) + (Math.random() - 0.5) * 44,
-        vy: -(225 + Math.random() * 55),
-        r: kind === "watermelon" ? 16 : kind === "minimomo" ? 14 : 13,
-        rot: Math.random() * Math.PI * 2,
-        vr: (Math.random() - 0.5) * 4.5,
-        momoIdx: Math.floor(Math.random() * babyBots.length),
-        fromFrenzy: false,
-      });
-    }
-  }
-
-  function spawnFrenzyFruit() {
-    const fromLeft = Math.random() < 0.5;
-    const kind = NORMAL_FRUITS[Math.floor(Math.random() * NORMAL_FRUITS.length)];
-    fsFruits.push({
-      kind,
-      x: fromLeft ? -10 : STAGE_W + 10,
-      y: STAGE_H - 20 - Math.random() * 50,
-      vx: (fromLeft ? 1 : -1) * (170 + Math.random() * 90),
-      vy: -(165 + Math.random() * 55),
-      r: kind === "watermelon" ? 16 : 13,
-      rot: Math.random() * Math.PI * 2,
-      vr: (Math.random() - 0.5) * 5,
-      momoIdx: 0,
-      fromFrenzy: true,
-    });
-  }
 
   let walnutCache: HTMLCanvasElement | null = null;
   function getWalnutBackdrop(): HTMLCanvasElement {
@@ -677,7 +975,6 @@ export function buildGames(actions: ViewActions): ViewHost {
       ["#26170F", "#1B100A"],
     ];
 
-    // Deterministic PRNG for realistic wood fibers
     let seed = 4219;
     const rnd = () => {
       seed = (seed * 16807) % 2147483647;
@@ -699,7 +996,6 @@ export function buildGames(actions: ViewActions): ViewHost {
       gctx.rect(0, py, STAGE_W, plankH);
       gctx.clip();
 
-      // Dense fine walnut grain fibers
       for (let i = 0; i < 42; i++) {
         const baseY = py + rnd() * plankH;
         const amp = 1.2 + rnd() * 3.5;
@@ -719,7 +1015,6 @@ export function buildGames(actions: ViewActions): ViewHost {
         gctx.stroke();
       }
 
-      // Subtle cathedral wood knot
       const kx = 110 + ((p * 173) % (STAGE_W - 220));
       const ky = py + plankH * (0.35 + rnd() * 0.3);
       for (let r = 1; r <= 4; r++) {
@@ -730,14 +1025,12 @@ export function buildGames(actions: ViewActions): ViewHost {
         gctx.stroke();
       }
 
-      // Micro-pores
       gctx.fillStyle = "rgba(10, 4, 2, 0.22)";
       for (let i = 0; i < 55; i++) {
         gctx.fillRect(rnd() * STAGE_W, py + rnd() * plankH, 2 + rnd() * 5, 0.6);
       }
       gctx.restore();
 
-      // 3D beveled plank groove + staggered vertical joint
       if (p > 0) {
         gctx.fillStyle = "rgba(8, 3, 1, 0.72)";
         gctx.fillRect(0, py - 0.8, STAGE_W, 1.6);
@@ -751,7 +1044,6 @@ export function buildGames(actions: ViewActions): ViewHost {
       gctx.fillRect(vx + 1.2, py, 0.8, plankH);
     }
 
-    // Warm overhead satin spotlight & edge vignette
     const vig = gctx.createRadialGradient(STAGE_W * 0.5, STAGE_H * 0.45, 28, STAGE_W * 0.5, STAGE_H * 0.5, STAGE_W * 0.66);
     vig.addColorStop(0, "rgba(255, 224, 185, 0.07)");
     vig.addColorStop(0.55, "rgba(0, 0, 0, 0.08)");
@@ -763,8 +1055,47 @@ export function buildGames(actions: ViewActions): ViewHost {
     return c;
   }
 
-  function drawDojoWood(ctx: CanvasRenderingContext2D) {
-    ctx.drawImage(getWalnutBackdrop(), 0, 0, STAGE_W, STAGE_H);
+  function spawnFruitWave() {
+    const n = 1 + Math.floor(Math.random() * 3) + (score > 30 ? 1 : 0);
+    for (let i = 0; i < n; i++) {
+      const roll = Math.random();
+      const kind: SlashFruitKind =
+        roll < 0.18
+          ? "minimomo"
+          : roll < 0.24
+            ? POWER_BANANAS[Math.floor(Math.random() * POWER_BANANAS.length)]
+            : NORMAL_FRUITS[Math.floor(Math.random() * NORMAL_FRUITS.length)];
+      const x = 64 + Math.random() * (STAGE_W - 128);
+      fsFruits.push({
+        kind,
+        x,
+        y: STAGE_H + 18,
+        vx: (STAGE_W / 2 - x) * (0.28 + Math.random() * 0.35) + (Math.random() - 0.5) * 44,
+        vy: -(245 + Math.random() * 55),
+        r: kind === "watermelon" ? 16 : kind === "minimomo" ? 14 : 13,
+        rot: Math.random() * Math.PI * 2,
+        vr: (Math.random() - 0.5) * 4.5,
+        momoIdx: Math.floor(Math.random() * babyBots.length),
+        fromFrenzy: false,
+      });
+    }
+  }
+
+  function spawnFrenzyFruit() {
+    const fromLeft = Math.random() < 0.5;
+    const kind = NORMAL_FRUITS[Math.floor(Math.random() * NORMAL_FRUITS.length)];
+    fsFruits.push({
+      kind,
+      x: fromLeft ? -10 : STAGE_W + 10,
+      y: STAGE_H - 20 - Math.random() * 60,
+      vx: (fromLeft ? 1 : -1) * (170 + Math.random() * 90),
+      vy: -(180 + Math.random() * 55),
+      r: kind === "watermelon" ? 16 : 13,
+      rot: Math.random() * Math.PI * 2,
+      vr: (Math.random() - 0.5) * 5,
+      momoIdx: 0,
+      fromFrenzy: true,
+    });
   }
 
   function drawRealFruit(ctx: CanvasRenderingContext2D, f: LaunchedFruit) {
@@ -1012,6 +1343,8 @@ export function buildGames(actions: ViewActions): ViewHost {
 
     if (activeGame === "starcatch") {
       targetX = Math.max(24, Math.min(STAGE_W - 24, x));
+    } else if (activeGame === "brickbreaker") {
+      bbTargetPadX = x;
     } else {
       const prev = fsTrail[fsTrail.length - 1];
       fsTrail.push({ x, y, life: 0 });
@@ -1022,7 +1355,7 @@ export function buildGames(actions: ViewActions): ViewHost {
 
   window.addEventListener("keydown", (e) => {
     if (State.mode !== "expanded" || State.view !== "games") return;
-    if (activeGame === "starcatch" && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
+    if ((activeGame === "starcatch" || activeGame === "brickbreaker") && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
       e.preventDefault();
       keys.add(e.code);
       State.lastActivity = performance.now();
@@ -1147,141 +1480,7 @@ export function buildGames(actions: ViewActions): ViewHost {
       }
     }
 
-    const mx = 486;
-    const moonY = 34;
-
-    const sky = ctx.createLinearGradient(0, 0, 0, WATER_Y);
-    sky.addColorStop(0, "#030612");
-    sky.addColorStop(0.42, "#091430");
-    sky.addColorStop(0.78, "#142754");
-    sky.addColorStop(1, "#223D73");
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, STAGE_W, WATER_Y);
-
-    const neb = ctx.createRadialGradient(STAGE_W * 0.32, 36, 8, STAGE_W * 0.32, 36, 220);
-    neb.addColorStop(0, "rgba(125, 211, 252, 0.12)");
-    neb.addColorStop(0.5, "rgba(167, 139, 250, 0.06)");
-    neb.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = neb;
-    ctx.fillRect(0, 0, STAGE_W, WATER_Y);
-
-    for (const s of bgStars) {
-      const a = 0.25 + 0.65 * (0.5 + 0.5 * Math.sin(t * s.s + s.p));
-      ctx.globalAlpha = a;
-      ctx.fillStyle = s.tint;
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-      ctx.fill();
-      if (s.sparkle && a > 0.68) {
-        ctx.strokeStyle = s.tint;
-        ctx.lineWidth = 0.7;
-        ctx.beginPath();
-        ctx.moveTo(s.x - 3.5, s.y);
-        ctx.lineTo(s.x + 3.5, s.y);
-        ctx.moveTo(s.x, s.y - 3.5);
-        ctx.lineTo(s.x, s.y + 3.5);
-        ctx.stroke();
-      }
-    }
-    ctx.globalAlpha = 1;
-
-    const halo = ctx.createRadialGradient(mx, moonY, 8, mx, moonY, 56);
-    halo.addColorStop(0, "rgba(254, 249, 195, 0.94)");
-    halo.addColorStop(0.24, "rgba(254, 243, 199, 0.26)");
-    halo.addColorStop(0.6, "rgba(147, 197, 253, 0.08)");
-    halo.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = halo;
-    ctx.beginPath();
-    ctx.arc(mx, moonY, 56, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#FEF9C3";
-    ctx.beginPath();
-    ctx.arc(mx, moonY, 12.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "rgba(180, 170, 130, 0.22)";
-    ctx.beginPath();
-    ctx.arc(mx - 3, moonY - 2, 3.2, 0, Math.PI * 2);
-    ctx.arc(mx + 4, moonY + 3, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    for (const cl of clouds) {
-      cl.x = (cl.x + cl.vx * dt) % (STAGE_W + 160);
-      drawGhibliCloudBank(ctx, cl.x - 80, cl.y, cl.lobes, cl.alpha, mx, moonY);
-    }
-
-    const farGrad = ctx.createLinearGradient(0, WATER_Y - 38, 0, WATER_Y);
-    farGrad.addColorStop(0, "#1D3466");
-    farGrad.addColorStop(1, "#0E1C3D");
-    ctx.fillStyle = farGrad;
-    traceRidge(ctx, FAR_PEAKS, WATER_Y, 1);
-    ctx.fill();
-
-    const mist1 = ctx.createLinearGradient(0, WATER_Y - 22, 0, WATER_Y);
-    mist1.addColorStop(0, "rgba(147, 197, 253, 0)");
-    mist1.addColorStop(1, "rgba(147, 197, 253, 0.14)");
-    ctx.fillStyle = mist1;
-    ctx.fillRect(0, WATER_Y - 22, STAGE_W, 22);
-
-    const midGrad = ctx.createLinearGradient(0, WATER_Y - 26, 0, WATER_Y);
-    midGrad.addColorStop(0, "#12234A");
-    midGrad.addColorStop(1, "#09132B");
-    ctx.fillStyle = midGrad;
-    traceRidge(ctx, MID_PEAKS, WATER_Y, 1);
-    ctx.fill();
-
-    ctx.fillStyle = "#050B1C";
-    traceRidge(ctx, NEAR_PEAKS, WATER_Y, 1);
-    ctx.fill();
-
-    const water = ctx.createLinearGradient(0, WATER_Y, 0, STAGE_H);
-    water.addColorStop(0, "#122752");
-    water.addColorStop(0.35, "#0B1938");
-    water.addColorStop(1, "#030712");
-    ctx.fillStyle = water;
-    ctx.fillRect(0, WATER_Y, STAGE_W, STAGE_H - WATER_Y);
-
-    ctx.fillStyle = "rgba(4, 8, 20, 0.55)";
-    traceRidge(ctx, FAR_PEAKS, WATER_Y, -0.58);
-    ctx.fill();
-    ctx.fillStyle = "rgba(3, 6, 15, 0.65)";
-    traceRidge(ctx, MID_PEAKS, WATER_Y, -0.55);
-    ctx.fill();
-
-    const refGlow = ctx.createRadialGradient(mx, WATER_Y + 12, 2, mx, WATER_Y + 16, 44);
-    refGlow.addColorStop(0, "rgba(254, 249, 195, 0.34)");
-    refGlow.addColorStop(0.45, "rgba(186, 230, 253, 0.14)");
-    refGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
-    ctx.fillStyle = refGlow;
-    ctx.fillRect(mx - 48, WATER_Y, 96, STAGE_H - WATER_Y);
-
-    ctx.save();
-    ctx.globalAlpha = 0.22;
-    ctx.fillStyle = "#FEF9C3";
-    ctx.beginPath();
-    ctx.ellipse(mx, WATER_Y + 9, 11, 5.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    for (let i = 0; i < 14; i++) {
-      const ry = WATER_Y + 1.5 + i * 2.1;
-      const taper = 1 - i / 16;
-      const rx = mx + Math.sin(t * 2.1 + i * 1.7) * (1.5 + i * 0.18);
-      const rw = Math.max(1.8, (13 * taper) + Math.sin(t * 2.8 + i * 1.3) * 2.2);
-      const alpha = (0.38 * taper) * (0.72 + 0.28 * Math.sin(t * 3.4 + i * 2.1));
-      ctx.fillStyle = i % 3 === 0
-        ? `rgba(186, 230, 253, ${Math.max(0.03, alpha * 0.8)})`
-        : `rgba(254, 249, 195, ${Math.max(0.04, alpha)})`;
-      ctx.beginPath();
-      ctx.ellipse(rx, ry, rw, 0.7, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    ctx.strokeStyle = "rgba(186, 230, 253, 0.18)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, WATER_Y);
-    ctx.lineTo(STAGE_W, WATER_Y);
-    ctx.stroke();
+    drawNightMirrorLake(ctx, dt, t, false);
 
     for (let i = ripples.length - 1; i >= 0; i--) {
       const rp = ripples[i];
@@ -1472,7 +1671,7 @@ export function buildGames(actions: ViewActions): ViewHost {
       }
     }
 
-    drawDojoWood(ctx);
+    ctx.drawImage(getWalnutBackdrop(), 0, 0, STAGE_W, STAGE_H);
     if (fsFreezeT > 0) {
       ctx.fillStyle = "rgba(56, 189, 248, 0.14)";
       ctx.fillRect(0, 0, STAGE_W, STAGE_H);
@@ -1499,7 +1698,6 @@ export function buildGames(actions: ViewActions): ViewHost {
       ctx.restore();
     }
 
-    // Update all real BotEngine Baby Momos once per frame
     for (const bot of babyBots) bot.update(simDt);
 
     for (const f of fsFruits) {
@@ -1554,6 +1752,432 @@ export function buildGames(actions: ViewActions): ViewHost {
     }
   }
 
+  function drawAnimatedBuff(ctx: CanvasRenderingContext2D, b: FallingBuff, t: number) {
+    const col =
+      b.kind === "multi" ? "#38BDF8"
+        : b.kind === "wide" ? "#4ADE80"
+          : b.kind === "fire" ? "#FB923C"
+            : b.kind === "slow" ? "#BAE6FD"
+              : "#F43F5E";
+
+    const sway = Math.sin(b.age * 5.2) * 0.16;
+    const pulse = 1 + Math.sin(b.age * 7) * 0.08;
+
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.rotate(sway);
+    ctx.scale(pulse, pulse);
+
+    // Outer glowing aura
+    const aura = ctx.createRadialGradient(0, 0, 3, 0, 0, 17);
+    aura.addColorStop(0, col + "66");
+    aura.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, 0, 17, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Clean pill capsule
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.roundRect(-13, -6.5, 26, 13, 6.5);
+    ctx.fill();
+
+    // Animated inner symbol
+    ctx.fillStyle = "#081018";
+    ctx.strokeStyle = "#081018";
+    ctx.lineWidth = 1.4;
+    ctx.lineCap = "round";
+
+    if (b.kind === "multi") {
+      // 3 orbiting mini dots
+      for (let k = 0; k < 3; k++) {
+        const a = t * 5 + (k * Math.PI * 2) / 3;
+        ctx.beginPath();
+        ctx.arc(Math.cos(a) * 4.5, Math.sin(a) * 2.2, 1.9, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (b.kind === "wide") {
+      const span = 5 + Math.sin(t * 7) * 1.5;
+      ctx.beginPath();
+      ctx.moveTo(-span, 0);
+      ctx.lineTo(span, 0);
+      ctx.moveTo(-span + 2.5, -2.5);
+      ctx.lineTo(-span, 0);
+      ctx.lineTo(-span + 2.5, 2.5);
+      ctx.moveTo(span - 2.5, -2.5);
+      ctx.lineTo(span, 0);
+      ctx.lineTo(span - 2.5, 2.5);
+      ctx.stroke();
+    } else if (b.kind === "slow") {
+      // Rotating snowflake
+      ctx.rotate(t * 2.4);
+      for (let k = 0; k < 3; k++) {
+        ctx.rotate(Math.PI / 3);
+        ctx.beginPath();
+        ctx.moveTo(-4.5, 0);
+        ctx.lineTo(4.5, 0);
+        ctx.stroke();
+      }
+    } else if (b.kind === "fire") {
+      // Flickering flame tongue
+      const fh = 4 + Math.sin(t * 16) * 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-3.5, 3.5);
+      ctx.quadraticCurveTo(0, -fh - 2, 3.5, 3.5);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // Beating heart
+      const hs = 1 + Math.sin(t * 8) * 0.14;
+      ctx.scale(hs, hs);
+      ctx.font = "700 10px system-ui";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("♥", 0, 0.5);
+    }
+    ctx.restore();
+  }
+
+  function tickBrickBreaker(dt: number, t: number, ctx: CanvasRenderingContext2D) {
+    if (victory) {
+      drawNightMirrorLake(ctx, dt, t, true);
+
+      fwSpawnT -= dt;
+      if (fwSpawnT <= 0) {
+        fwSpawnT = 0.34 + Math.random() * 0.42;
+        const pal = FW_PALETTES[Math.floor(Math.random() * FW_PALETTES.length)];
+        fwRockets.push({
+          x: 80 + Math.random() * (STAGE_W - 160),
+          y: WATER_Y,
+          vx: (Math.random() - 0.5) * 22,
+          vy: -(150 + Math.random() * 55),
+          fuse: 0.4 + Math.random() * 0.26,
+          pal,
+        });
+      }
+      for (let i = fwRockets.length - 1; i >= 0; i--) {
+        const r = fwRockets[i];
+        r.x += r.vx * dt;
+        r.y += r.vy * dt;
+        r.fuse -= dt;
+        ctx.fillStyle = "#FEF9C3";
+        ctx.beginPath();
+        ctx.arc(r.x, r.y, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+        fwSparks.push({ x: r.x, y: r.y, px: r.x, py: r.y, vx: (Math.random() - 0.5) * 10, vy: 18, life: 0, max: 0.2, col: "#FDE68A", r: 1.1 });
+        if (r.fuse <= 0) {
+          fwRockets.splice(i, 1);
+          fwFlashes.push({ x: r.x, y: r.y, col: r.pal[1], a: 1 });
+          for (let ring = 0; ring < 2; ring++) {
+            const count = ring === 0 ? 30 : 16;
+            const baseSpd = ring === 0 ? 74 : 40;
+            const col = r.pal[ring];
+            for (let k = 0; k < count; k++) {
+              const a = (Math.PI * 2 * k) / count + ring * 0.15;
+              const sp = baseSpd + Math.random() * 14;
+              fwSparks.push({ x: r.x, y: r.y, px: r.x, py: r.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0, max: 0.95, col, r: ring === 0 ? 1.8 : 1.4 });
+            }
+          }
+        }
+      }
+
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      for (let i = fwSparks.length - 1; i >= 0; i--) {
+        const s = fwSparks[i];
+        s.life += dt;
+        if (s.life >= s.max) {
+          fwSparks.splice(i, 1);
+          continue;
+        }
+        s.px = s.x;
+        s.py = s.y;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.vx *= 0.975;
+        s.vy = s.vy * 0.975 + 58 * dt;
+        const al = 1 - s.life / s.max;
+        ctx.globalAlpha = al;
+        ctx.strokeStyle = s.col;
+        ctx.lineWidth = s.r;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(s.px, s.py);
+        ctx.lineTo(s.x, s.y);
+        ctx.stroke();
+
+        if (s.y < WATER_Y) {
+          const ry = WATER_Y + (WATER_Y - s.y) * 0.25;
+          if (ry < STAGE_H) {
+            ctx.globalAlpha = al * 0.25;
+            ctx.fillStyle = s.col;
+            ctx.beginPath();
+            ctx.ellipse(s.x + Math.sin(t * 4 + i) * 1.4, ry, s.r * 1.6, 0.7, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+      ctx.restore();
+      ctx.globalAlpha = 1;
+      return;
+    }
+
+    const padW = bbWideT > 0 ? 116 : 80;
+    const padY = STAGE_H - 16;
+    const simScale = bbSlowT > 0 ? 0.6 : 1;
+
+    if (!gameOver) {
+      if (keys.has("ArrowLeft")) bbTargetPadX -= 390 * dt;
+      if (keys.has("ArrowRight")) bbTargetPadX += 390 * dt;
+      bbTargetPadX = Math.max(padW / 2 + 6, Math.min(STAGE_W - padW / 2 - 6, bbTargetPadX));
+      bbPrevPadX = bbPadX;
+      bbPadX += (bbTargetPadX - bbPadX) * Math.min(1, dt * 18);
+      const padVx = (bbPadX - bbPrevPadX) / Math.max(0.001, dt);
+
+      if (bbWideT > 0) { bbWideT = Math.max(0, bbWideT - dt); if (bbWideT === 0) updateHud(); }
+      if (bbFireT > 0) { bbFireT = Math.max(0, bbFireT - dt); if (bbFireT === 0) updateHud(); }
+      if (bbSlowT > 0) { bbSlowT = Math.max(0, bbSlowT - dt); if (bbSlowT === 0) updateHud(); }
+      if (bbShakeT > 0) bbShakeT = Math.max(0, bbShakeT - dt);
+
+      if (countdown > 0) {
+        countdown = Math.max(0, countdown - dt);
+        if (bbMomos[0]) {
+          bbMomos[0].x = bbPadX;
+          bbMomos[0].y = padY - bbMomos[0].r;
+        }
+      } else {
+        const steps = 2;
+        const sDt = (dt * simScale) / steps;
+        for (let st = 0; st < steps; st++) {
+          for (let bi = bbMomos.length - 1; bi >= 0; bi--) {
+            const m = bbMomos[bi];
+            if (st === 0) {
+              m.trail.push({ x: m.x, y: m.y });
+              if (m.trail.length > 7) m.trail.shift();
+            }
+            m.x += m.vx * sDt;
+            m.y += m.vy * sDt;
+            m.angle += m.spin * sDt;
+
+            if (m.x - m.r < 0) { m.x = m.r; m.vx = Math.abs(m.vx); m.spin = (Math.random() - 0.5) * 8; }
+            if (m.x + m.r > STAGE_W) { m.x = STAGE_W - m.r; m.vx = -Math.abs(m.vx); m.spin = (Math.random() - 0.5) * 8; }
+            if (m.y - m.r < 0) { m.y = m.r; m.vy = Math.abs(m.vy); m.spin = -m.spin; }
+
+            if (m.vy > 0 && m.y + m.r >= padY && m.y - m.r <= padY + 8 && Math.abs(m.x - bbPadX) <= padW / 2 + m.r) {
+              const hit = (m.x - bbPadX) / (padW / 2);
+              const angle = hit * (Math.PI * 0.36);
+              const spd = Math.min(265, Math.hypot(m.vx, m.vy) * 1.01);
+              m.vx = Math.sin(angle) * spd;
+              m.vy = -Math.cos(angle) * spd;
+              m.y = padY - m.r - 0.5;
+              m.spin = hit * 7 + padVx * 0.015;
+              actions.blip();
+            }
+
+            for (let i = bbBricks.length - 1; i >= 0; i--) {
+              const br = bbBricks[i];
+              const cx = Math.max(br.x, Math.min(m.x, br.x + br.w));
+              const cy = Math.max(br.y, Math.min(m.y, br.y + br.h));
+              if (Math.hypot(m.x - cx, m.y - cy) <= m.r) {
+                if (bbFireT <= 0) {
+                  const ox = Math.min(m.x + m.r - br.x, br.x + br.w - (m.x - m.r));
+                  const oy = Math.min(m.y + m.r - br.y, br.y + br.h - (m.y - m.r));
+                  if (ox < oy) m.vx = -m.vx;
+                  else m.vy = -m.vy;
+                  m.spin = (m.vx >= 0 ? 1 : -1) * (4 + Math.random() * 5);
+                }
+                br.hp = bbFireT > 0 ? 0 : br.hp - 1;
+                br.flash = 0.14;
+                bbShakeT = 0.06;
+                actions.blip();
+                if (br.hp <= 0) {
+                  bbBricks.splice(i, 1);
+                  score += 10;
+                  for (let k = 0; k < 7; k++) {
+                    bbShards.push({
+                      x: br.x + Math.random() * br.w,
+                      y: br.y + Math.random() * br.h,
+                      vx: (Math.random() - 0.5) * 130,
+                      vy: -30 - Math.random() * 80,
+                      s: 2.5 + Math.random() * 2.5,
+                      rot: Math.random() * 6,
+                      vr: (Math.random() - 0.5) * 9,
+                      life: 0,
+                      max: 0.55,
+                      color: br.color,
+                    });
+                  }
+                  pop(br.x + br.w / 2, br.y, "+10", br.color);
+                  if (Math.random() < 0.22) {
+                    const kind: BrickBuffKind = (["multi", "wide", "fire", "slow", "heart"] as const)[Math.floor(Math.random() * 5)];
+                    bbBuffs.push({ x: br.x + br.w / 2, y: br.y + br.h / 2, vy: 82, age: 0, kind });
+                  }
+                  updateHud();
+                } else {
+                  score += 5;
+                  updateHud();
+                }
+                if (bbFireT <= 0) break;
+              }
+            }
+
+            if (m.y - m.r > STAGE_H + 12) {
+              bbMomos.splice(bi, 1);
+              if (bbMomos.length === 0) {
+                lives--;
+                updateHud();
+                if (lives <= 0) endGame("Out of hearts");
+                else {
+                  countdown = 1.4;
+                  spawnMomoBall();
+                }
+              }
+            }
+          }
+        }
+
+        if (bbBricks.length === 0) {
+          if (bbLevel >= BRICK_LEVELS.length - 1) {
+            triggerBrickVictory();
+            return;
+          }
+          bbLevel++;
+          score += 50;
+          buildBrickLevel();
+          countdown = 3.0;
+          bbMomos = [];
+          spawnMomoBall();
+          updateHud();
+        }
+
+        for (let i = bbBuffs.length - 1; i >= 0; i--) {
+          const b = bbBuffs[i];
+          b.y += b.vy * dt;
+          b.age += dt;
+          if (Math.abs(b.x - bbPadX) <= padW / 2 + 12 && b.y >= padY - 6 && b.y <= padY + 12) {
+            bbBuffs.splice(i, 1);
+            actions.blip();
+            if (b.kind === "multi") {
+              const base = bbMomos[0];
+              if (base) {
+                spawnMomoBall(base.x, base.y, -130, -165, 2, 7.5);
+                spawnMomoBall(base.x, base.y, 130, -165, 4, 7.5);
+              }
+              pop(b.x, padY - 12, "×3 MOMOS!", "#38BDF8");
+            } else if (b.kind === "wide") {
+              bbWideT = 8;
+              pop(b.x, padY - 12, "WIDE!", "#4ADE80");
+              updateHud();
+            } else if (b.kind === "fire") {
+              bbFireT = 5;
+              pop(b.x, padY - 12, "FIERY MOMO!", "#FB923C");
+              updateHud();
+            } else if (b.kind === "slow") {
+              bbSlowT = 6;
+              pop(b.x, padY - 12, "SLOW!", "#BAE6FD");
+              updateHud();
+            } else {
+              lives = Math.min(3, lives + 1);
+              pop(b.x, padY - 12, "+1 ♥", "#F43F5E");
+              updateHud();
+            }
+            continue;
+          }
+          if (b.y > STAGE_H + 14) bbBuffs.splice(i, 1);
+        }
+      }
+    }
+
+    const lv = BRICK_LEVELS[bbLevel];
+    ctx.save();
+    if (bbShakeT > 0) ctx.translate((Math.random() - 0.5) * 2.5, (Math.random() - 0.5) * 2.5);
+
+    const bg = ctx.createLinearGradient(0, 0, 0, STAGE_H);
+    bg.addColorStop(0, lv.skyTop);
+    bg.addColorStop(1, lv.skyBot);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+
+    const glow = ctx.createRadialGradient(STAGE_W / 2, 30, 10, STAGE_W / 2, 30, 260);
+    glow.addColorStop(0, lv.glow);
+    glow.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+
+    for (const br of bbBricks) {
+      if (br.flash > 0) br.flash = Math.max(0, br.flash - dt);
+      ctx.fillStyle = br.flash > 0 ? "#FFFFFF" : br.color;
+      ctx.beginPath();
+      ctx.roundRect(br.x, br.y, br.w, br.h, 3);
+      ctx.fill();
+      if (br.maxHp > 1 && br.hp === 1) {
+        ctx.strokeStyle = "rgba(15,23,42,0.85)";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(br.x + 14, br.y + 2);
+        ctx.lineTo(br.x + 24, br.y + 7);
+        ctx.lineTo(br.x + 36, br.y + 3);
+        ctx.stroke();
+      }
+    }
+
+    for (const b of bbBuffs) drawAnimatedBuff(ctx, b, t);
+
+    for (let i = bbShards.length - 1; i >= 0; i--) {
+      const s = bbShards[i];
+      s.life += dt;
+      if (s.life >= s.max) {
+        bbShards.splice(i, 1);
+        continue;
+      }
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.vy += 260 * dt;
+      s.rot += s.vr * dt;
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.rotate(s.rot);
+      ctx.globalAlpha = 1 - s.life / s.max;
+      ctx.fillStyle = s.color;
+      ctx.fillRect(-s.s / 2, -s.s / 2, s.s, s.s);
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = bbWideT > 0 ? "#4ADE80" : "#E2E8F0";
+    ctx.beginPath();
+    ctx.roundRect(bbPadX - padW / 2, padY, padW, 7, 3.5);
+    ctx.fill();
+
+    playerBot.update(dt);
+    fieryBot.update(dt);
+    for (const bot of babyBots) bot.update(dt);
+
+    for (const m of bbMomos) {
+      for (let i = 0; i < m.trail.length; i++) {
+        const tr = m.trail[i];
+        ctx.globalAlpha = (i / m.trail.length) * 0.25;
+        ctx.fillStyle = bbFireT > 0 ? "#FB923C" : lv.accent;
+        ctx.beginPath();
+        ctx.arc(tr.x, tr.y, m.r * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      if (bbFireT > 0) drawFieryAura(ctx, m.x, m.y, t, 20);
+      const bot = bbFireT > 0 ? fieryBot : m.botIdx < 0 ? playerBot : babyBots[m.botIdx];
+      const box = m.r * 3.4;
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      ctx.rotate(m.angle);
+      ctx.translate(-box / 2, -box / 2);
+      bot.draw(ctx, box, box);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
   return {
     el: root,
     sync() {
@@ -1589,7 +2213,8 @@ export function buildGames(actions: ViewActions): ViewHost {
 
       const t = nowMs / 1000;
       if (activeGame === "starcatch") tickStarCatcher(dt, t, ctx);
-      else tickFruitSlasher(dt, ctx);
+      else if (activeGame === "fruitslasher") tickFruitSlasher(dt, ctx);
+      else tickBrickBreaker(dt, t, ctx);
 
       for (let i = parts.length - 1; i >= 0; i--) {
         const p = parts[i];
@@ -1628,23 +2253,30 @@ export function buildGames(actions: ViewActions): ViewHost {
         const frac = countdown - Math.floor(countdown);
         const scale = 0.88 + frac * 0.28;
         ctx.save();
-        ctx.translate(STAGE_W / 2, STAGE_H / 2 - 10);
+        ctx.translate(STAGE_W / 2, STAGE_H / 2 - 4);
         ctx.scale(scale, scale);
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
-        ctx.font = "700 38px system-ui";
         ctx.shadowColor = "rgba(56, 189, 248, 0.7)";
         ctx.shadowBlur = 16;
+        if (activeGame === "brickbreaker") {
+          ctx.font = "800 17px system-ui";
+          ctx.fillStyle = "#F8FAFC";
+          ctx.fillText(`LEVEL ${bbLevel + 1} · ${BRICK_LEVELS[bbLevel].name.toUpperCase()}`, 0, -24);
+        }
+        ctx.font = "800 36px system-ui";
         ctx.fillStyle = "#F8FAFC";
-        ctx.fillText(String(n), 0, 0);
+        ctx.fillText(String(n), 0, 6);
         ctx.shadowBlur = 0;
-        ctx.font = "600 11px system-ui";
-        ctx.fillStyle = "#E2E8F0";
-        ctx.fillText(activeGame === "fruitslasher" ? "Swipe to slice!" : "Get ready!", 0, 28);
+        if (activeGame !== "brickbreaker") {
+          ctx.font = "600 11px system-ui";
+          ctx.fillStyle = "#E2E8F0";
+          ctx.fillText(activeGame === "fruitslasher" ? "Swipe to slice!" : "Get ready!", 0, 32);
+        }
         ctx.restore();
       }
 
-      return !gameOver || parts.length > 0 || pops.length > 0 || ripples.length > 0 || fsHalves.length > 0 || fsSplatters.length > 0 || fsTrail.length > 0;
+      return !gameOver || victory || parts.length > 0 || pops.length > 0 || ripples.length > 0 || fsHalves.length > 0 || fsSplatters.length > 0 || fsTrail.length > 0 || bbShards.length > 0;
     },
   };
 }

@@ -737,6 +737,7 @@ export class Island {
         try {
           localStorage.removeItem("momo.games.best.v1");
           localStorage.removeItem("momo.games.starcatch.best.v1");
+          localStorage.removeItem("momo.games.unlockedOutfit.v1");
         } catch {
           // ignore storage errors
         }
@@ -845,13 +846,12 @@ export class Island {
       collapse: () => this.collapse(),
       foldApproval: () => {},
       setFocus: (id) => {
-        if (id === "games") {
-          Sound.play("blip");
+        Sound.play("blip");
+        if (id === "games" && State.focusId === "games") {
           this.setView("games");
           return;
         }
         State.setFocus(id);
-        Sound.play("blip");
       },
       openTerminal: () => {},
       openTarget: () => {},
@@ -1040,9 +1040,6 @@ export class Island {
   }
 
   setView(view: IslandViewName) {
-    if (view === "overview" && State.focusId === "games") {
-      State.setFocus("momo");
-    }
     if (State.mode !== "expanded") {
       this.fsm.forceHome();
       State.view = view;
