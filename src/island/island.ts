@@ -1522,10 +1522,11 @@ export class Island {
 
     const greetingActive = State.mode === "expanded" && State.view === "greeting";
     const away = State.momoOnDesktop;
-    const visible = p.opacity > 0 && !greetingActive && !away;
+    const hasBot = p.diameter > 0 && p.opacity > 0;
+    const visible = hasBot && !greetingActive && !away;
     this.botCanvas.style.opacity = visible ? "1" : "0";
 
-    if (State.mode === "expanded" && !greetingActive && !away) {
+    if (State.mode === "expanded" && hasBot && !greetingActive && !away) {
       const d = p.diameter;
       const color = botGlowColor(State.effectiveState);
       this.botGlow.style.display = "block";
@@ -1542,6 +1543,7 @@ export class Island {
 
   private drawBot(dt: number) {
     const size = this.botSize.value;
+    if (size < 0.5) return;
     const w = Math.max(1, Math.round(size));
     const hCss = w + BOT_OVERHANG;
     const wCss = w + BOT_SIDE * 2;
