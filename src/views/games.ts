@@ -7,7 +7,7 @@ import { State } from "../core/state";
 import { Sound } from "../core/sound";
 import { BotEngine, hexToRGB } from "../momo/engine";
 
-type GameId = "starcatch" | "fruitslasher" | "brickbreaker" | "momogalaga";
+type GameId = "starcatch" | "fruitslasher" | "brickbreaker" | "momogalaga" | "g2048";
 
 const BEST_STORAGE_KEY = "momo.games.best.v1";
 const LEGACY_STAR_KEY = "momo.games.starcatch.best.v1";
@@ -339,26 +339,91 @@ export function buildGames(actions: ViewActions): ViewHost {
     return bot;
   });
 
-  // Clean Picker DOM (icon + title only, no captions or Best badges)
+  // Fanned 5-Card Picker DOM (real main BotEngine Momo + per-card ~1.3s hover animations)
   const pickerEl = h("div", { class: "games-picker" });
+  const PICKER_BRICK_COLS = ["#b8685c", "#c49358", "#7f9a72", "#64859c"];
+  interface PickerBrick { x: number; y: number; w: number; h: number; c: string; alive: boolean; flash: number }
+  interface PickerDrop { x: number; y: number; vx: number; vy: number; r: number; drip: boolean }
+  interface PickerCard {
+    id: GameId;
+    title: string;
+    ctx: CanvasRenderingContext2D;
+    bot: BotEngine;
+    t: number;
+    hot: boolean;
+    drops: PickerDrop[];
+    bricks: PickerBrick[];
+  }
+  function makePickerBricks(): PickerBrick[] {
+    const list: PickerBrick[] = [];
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 4; col++) {
+        if (row === 3 && col === 2) continue;
+        list.push({ x: 14 + col * 21, y: 14 + row * 13, w: 19, h: 10, c: PICKER_BRICK_COLS[row], alive: true, flash: 0 });
+      }
+    }
+    return list;
+  }
+  function makePickerSplash(cx: number, cy: number): PickerDrop[] {
+    const drops: PickerDrop[] = [];
+    for (let i = 0; i < 22; i++) {
+      const a = (i / 22) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+      const sp = 28 + Math.random() * 58;
+      drops.push({ x: cx, y: cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 18, r: 1.3 + Math.random() * 2.8, drip: Math.random() < 0.45 });
+    }
+    return drops;
+  }
+  let pickerCards: PickerCard[] = [];
+
   function renderPicker() {
     clear(pickerEl);
-    const entries: Array<{ id: GameId; title: string; icon: string; style: string }> = [
-      { id: "starcatch", title: "Star Catcher", icon: "★", style: "color:#F5A524;background:rgba(245,165,36,0.14);border-color:rgba(245,165,36,0.35)" },
-      { id: "fruitslasher", title: "Fruit Slasher", icon: "🍉", style: "color:#F43F5E;background:rgba(244,63,94,0.14);border-color:rgba(244,63,94,0.35)" },
-      { id: "brickbreaker", title: "Brick Breaker", icon: "🧱", style: "color:#38BDF8;background:rgba(56,189,248,0.14);border-color:rgba(56,189,248,0.35)" },
-      { id: "momogalaga", title: "Momo Galaga", icon: "🚀", style: "color:#A78BFA;background:rgba(167,139,250,0.14);border-color:rgba(167,139,250,0.35)" },
+    const defs: Array<[GameId, string]> = [
+      ["starcatch", "Star Catcher"],
+      ["fruitslasher", "Fruit Slasher"],
+      ["brickbreaker", "Brick Breaker"],
+      ["momogalaga", "Momo Galaga"],
+      ["g2048", "2048"],
     ];
-    for (const g of entries) {
-      pickerEl.append(
-        h(
-          "button",
-          { class: "games-pick-card", onclick: () => { actions.blip(); enterGame(g.id); } },
-          h("div", { class: "games-pick-icon", style: g.style, text: g.icon }),
-          h("span", { class: "games-pick-title", text: g.title }),
-        ),
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    pickerCards = defs.map(([id, title], i) => {
+      const k = i - 2;
+      const cv = h("canvas") as HTMLCanvasElement;
+      cv.width = Math.round(110 * dpr);
+      cv.height = Math.round(142 * dpr);
+      const ctx = cv.getContext("2d")!;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const bot = new BotEngine();
+      bot.isMini = false;
+      bot.setState("idle", true);
+
+      const card: PickerCard = { id, title, ctx, bot, t: 0, hot: false, drops: [], bricks: makePickerBricks() };
+      const setHot = (v: boolean) => {
+        card.hot = v;
+        card.t = 0;
+        if (id === "fruitslasher") card.drops = v ? makePickerSplash(55, 48) : [];
+        if (id === "brickbreaker") card.bricks = makePickerBricks();
+        card.bot.eyeOverride = v ? "happy" : null;
+        card.bot.eyeOverrideUntil = v ? Number.POSITIVE_INFINITY : 0;
+        if (v) Sound.play("hover");
+      };
+
+      const btn = h(
+        "button",
+        {
+          class: "games-slot",
+          style: `--x:${k * 109}px;--y:${k * k * 3.5}px;--a:${k * 4.5}deg;--z:${i + 1}`,
+          onclick: () => { actions.blip(); enterGame(id); },
+          onmouseenter: () => setHot(true),
+          onmouseleave: () => setHot(false),
+          onfocus: () => setHot(true),
+          onblur: () => setHot(false),
+        },
+        h("div", { class: "games-face" }, cv, h("span", { text: title })),
       );
-    }
+      pickerEl.append(btn);
+      return card;
+    });
   }
   renderPicker();
 
@@ -545,6 +610,135 @@ export function buildGames(actions: ViewActions): ViewHost {
   let mgBuffs: GalagaBuff[] = [];
   let mgWaves: Array<{ x: number; y: number; age: number; col: string }> = [];
 
+  // ── 2048 state ─────────────────────────────────────────────────────────────
+  interface Tile2048 {
+    r: number;
+    c: number;
+    v: number;
+    born?: number;
+    pop?: number;
+    from?: [number, number];
+    old?: number;
+    merged?: boolean;
+  }
+  const COL_2048: Record<number, string> = {
+    2: "#32333a", 4: "#433d39", 8: "#6e4c37", 16: "#885538",
+    32: "#9b5141", 64: "#ab4844", 128: "#98793f", 256: "#aa893f",
+    512: "#bb9642", 1024: "#cca548", 2048: "#e5bb58",
+  };
+  const B2048_S = 196;
+  const B2048_G = 5;
+  const B2048_T = (B2048_S - B2048_G * 5) / 4;
+  const B2048_OX = (STAGE_W - B2048_S) / 2;
+  const B2048_OY = 5;
+  let g2048Tiles: Tile2048[] = [];
+  let g2048Anim: { t: number; ghosts: Tile2048[] } | null = null;
+  let g2048Won = false;
+  let g2048Mood = 0;
+  let g2048SwipeStart: [number, number] | null = null;
+  const g2048Bot = new BotEngine();
+  g2048Bot.isMini = false;
+  g2048Bot.setState("idle", true);
+
+  function tileAt2048(r: number, c: number) {
+    return g2048Tiles.find((q) => q.r === r && q.c === c);
+  }
+  function spawn2048() {
+    const free: Array<[number, number]> = [];
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) if (!tileAt2048(r, c)) free.push([r, c]);
+    if (!free.length) return;
+    const [r, c] = free[Math.floor(Math.random() * free.length)];
+    g2048Tiles.push({ r, c, v: Math.random() < 0.9 ? 2 : 4, born: performance.now() });
+  }
+  function canMove2048() {
+    if (g2048Tiles.length < 16) return true;
+    return g2048Tiles.some((q) => {
+      const right = q.c + 1 < 4 ? tileAt2048(q.r, q.c + 1) : undefined;
+      const down = q.r + 1 < 4 ? tileAt2048(q.r + 1, q.c) : undefined;
+      return (right && right.v === q.v) || (down && down.v === q.v);
+    });
+  }
+  function move2048(dr: number, dc: number) {
+    if (activeGame !== "g2048" || countdown > 0 || gameOver || g2048Anim || overlayEl.style.display === "flex") return;
+    const next: Tile2048[] = [];
+    const ghosts: Tile2048[] = [];
+    let moved = false;
+    let gain = 0;
+    let top = 0;
+    for (let line = 0; line < 4; line++) {
+      const cell = (i: number): [number, number] => (dc ? [line, dc > 0 ? 3 - i : i] : [dr > 0 ? 3 - i : i, line]);
+      let n = 0;
+      let last: Tile2048 | null = null;
+      for (let i = 0; i < 4; i++) {
+        const [cr, cc] = cell(i);
+        const q = tileAt2048(cr, cc);
+        if (!q) continue;
+        if (last && !last.merged && last.v === q.v) {
+          ghosts.push({ ...q, from: [q.r, q.c], r: last.r, c: last.c });
+          last.v *= 2;
+          last.merged = true;
+          gain += last.v;
+          top = Math.max(top, last.v);
+          moved = true;
+        } else {
+          const [nr, nc] = cell(n++);
+          if (nr !== q.r || nc !== q.c) moved = true;
+          last = { r: nr, c: nc, v: q.v, from: [q.r, q.c], old: q.v };
+          next.push(last);
+        }
+      }
+    }
+    if (!moved) return;
+    g2048Tiles = next;
+    g2048Anim = { t: performance.now(), ghosts };
+    score += gain;
+    if (score > (bestScores.g2048 ?? 0)) {
+      bestScores.g2048 = score;
+      saveBest("g2048", score);
+    }
+    updateHud();
+    Sound.playGameSfx("slide");
+    if (gain > 0) {
+      Sound.playGameSfx("merge");
+      pops.push({ x: B2048_OX + B2048_S + 28, y: 46, text: `+${gain}`, color: "#e3b566", life: 0 });
+      if (top >= 64) {
+        g2048Bot.eyeOverride = "happy";
+        g2048Bot.eyeOverrideUntil = Number.POSITIVE_INFINITY;
+        g2048Mood = 1.4;
+      }
+    }
+    window.setTimeout(() => {
+      if (!g2048Anim || activeGame !== "g2048") return;
+      g2048Anim = null;
+      const now = performance.now();
+      for (const q of g2048Tiles) {
+        if (q.merged) q.pop = now;
+        delete q.from;
+        delete q.merged;
+      }
+      spawn2048();
+      if (!g2048Won && g2048Tiles.some((q) => q.v >= 2048)) {
+        g2048Won = true;
+        Sound.playGameSfx("victory");
+        updateHud();
+        overlayTitle.textContent = "You made 2048!";
+        overlaySub.textContent = `Score: ${score}`;
+        playAgainBtn.textContent = "Keep Going";
+        overlayEl.style.display = "flex";
+      } else if (!canMove2048()) {
+        gameOver = true;
+        g2048Mood = 99;
+        g2048Bot.setState("dizzy", true);
+        Sound.playGameSfx("gameover");
+        const isBest = score > 0 && score >= (bestScores.g2048 ?? 0);
+        overlayTitle.textContent = isBest ? "New Best!" : "Game Over";
+        overlaySub.textContent = `No moves left · Score: ${score}`;
+        playAgainBtn.textContent = "Play Again";
+        overlayEl.style.display = "flex";
+      }
+    }, 110);
+  }
+
   function isGalagaChallenging(s: number) {
     return s >= 3 && (s - 3) % 4 === 0;
   }
@@ -562,7 +756,8 @@ export function buildGames(actions: ViewActions): ViewHost {
     const best = bestScores[activeGame] ?? 0;
     scoreEl.textContent = String(score);
     bestEl.textContent = best > 0 ? `Best ${best}` : "Best —";
-    if (lives !== lastHearts) {
+    heartsEl.style.display = activeGame === "g2048" ? "none" : "flex";
+    if (activeGame !== "g2048" && lives !== lastHearts) {
       lastHearts = lives;
       renderHearts(heartsEl, lives, 3);
     }
@@ -587,6 +782,14 @@ export function buildGames(actions: ViewActions): ViewHost {
       setPill(fxPill1, bbWideT > 0, "↔ WIDE", "color:#4ADE80;background:rgba(74,222,128,0.18)");
       setPill(fxPill2, bbFireT > 0, "🔥 FIERY", "color:#FB923C;background:rgba(249,115,22,0.2)");
       setPill(fxPill3, bbSlowT > 0, "❄ SLOW", "color:#BAE6FD;background:rgba(56,189,248,0.2)");
+      setPill(fxPill4, false);
+    } else if (activeGame === "g2048") {
+      levelEl.style.display = "inline-block";
+      levelEl.textContent = g2048Won ? "2048 Reached!" : "Reach 2048";
+      levelEl.style.color = "#E3B566";
+      setPill(fxPill1, false);
+      setPill(fxPill2, false);
+      setPill(fxPill3, false);
       setPill(fxPill4, false);
     } else {
       const pal = GALAGA_PALETTES[(mgWave - 1) % GALAGA_PALETTES.length];
@@ -695,6 +898,7 @@ export function buildGames(actions: ViewActions): ViewHost {
     overlayEl.style.display = "none";
     overlayEl.style.background = "";
     overlayEl.style.backdropFilter = "";
+    playAgainBtn.textContent = "Play Again";
     State.lastActivity = performance.now();
 
     if (activeGame === "starcatch") {
@@ -763,6 +967,17 @@ export function buildGames(actions: ViewActions): ViewHost {
       playerBot.setState("idle", true);
       spawnGalagaWave();
       canvas.style.cursor = "default";
+    } else if (activeGame === "g2048") {
+      g2048Tiles = [];
+      g2048Anim = null;
+      g2048Won = false;
+      g2048Mood = 0;
+      g2048Bot.eyeOverride = null;
+      g2048Bot.eyeOverrideUntil = 0;
+      g2048Bot.setState("idle", true);
+      spawn2048();
+      spawn2048();
+      canvas.style.cursor = "grab";
     }
     updateHud();
     State.notify();
@@ -774,7 +989,8 @@ export function buildGames(actions: ViewActions): ViewHost {
       id === "starcatch" ? "Star Catcher"
         : id === "fruitslasher" ? "Fruit Slasher"
           : id === "brickbreaker" ? "Brick Breaker"
-            : "Momo Galaga";
+            : id === "g2048" ? "2048"
+              : "Momo Galaga";
     pickerEl.style.display = "none";
     stageEl.style.display = "flex";
     resetGame();
@@ -786,7 +1002,7 @@ export function buildGames(actions: ViewActions): ViewHost {
     victory = false;
     overlayEl.style.display = "none";
     stageEl.style.display = "none";
-    pickerEl.style.display = "grid";
+    pickerEl.style.display = "block";
     bestScores = loadAllBest();
     renderPicker();
     State.notify();
@@ -1513,7 +1729,7 @@ export function buildGames(actions: ViewActions): ViewHost {
       bbTargetPadX = x;
     } else if (activeGame === "momogalaga") {
       mgTargetX = Math.max(22, Math.min(STAGE_W - 22, x));
-    } else {
+    } else if (activeGame === "fruitslasher") {
       const prev = fsTrail[fsTrail.length - 1];
       fsTrail.push({ x, y, life: 0 });
       if (fsTrail.length > 16) fsTrail.shift();
@@ -1521,8 +1737,39 @@ export function buildGames(actions: ViewActions): ViewHost {
     }
   });
 
+  canvas.addEventListener("pointerdown", (e) => {
+    if (activeGame !== "g2048" || State.view !== "games" || gameOver) return;
+    g2048SwipeStart = [e.clientX, e.clientY];
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointerup", (e) => {
+    if (!g2048SwipeStart || activeGame !== "g2048") return;
+    const dx = e.clientX - g2048SwipeStart[0];
+    const dy = e.clientY - g2048SwipeStart[1];
+    g2048SwipeStart = null;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 18) return;
+    if (Math.abs(dx) > Math.abs(dy)) move2048(0, Math.sign(dx));
+    else move2048(Math.sign(dy), 0);
+  });
+
+  const DIR_2048: Record<string, [number, number]> = {
+    arrowup: [-1, 0], w: [-1, 0],
+    arrowdown: [1, 0], s: [1, 0],
+    arrowleft: [0, -1], a: [0, -1],
+    arrowright: [0, 1], d: [0, 1],
+  };
+
   window.addEventListener("keydown", (e) => {
     if (State.mode !== "expanded" || State.view !== "games") return;
+    if (activeGame === "g2048") {
+      const dir = DIR_2048[e.key.toLowerCase()];
+      if (dir) {
+        e.preventDefault();
+        State.lastActivity = performance.now();
+        move2048(dir[0], dir[1]);
+        return;
+      }
+    }
     if ((activeGame === "starcatch" || activeGame === "brickbreaker" || activeGame === "momogalaga") && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
       e.preventDefault();
       keys.add(e.code);
@@ -1537,7 +1784,14 @@ export function buildGames(actions: ViewActions): ViewHost {
   backBtn.addEventListener("click", () => { actions.blip(); exitToPicker(); });
   exitBtn.addEventListener("click", () => { actions.blip(); exitToPicker(); });
   restartBtn.addEventListener("click", () => { actions.blip(); resetGame(); });
-  playAgainBtn.addEventListener("click", () => { actions.blip(); resetGame(); });
+  playAgainBtn.addEventListener("click", () => {
+    actions.blip();
+    if (activeGame === "g2048" && g2048Won && !gameOver) {
+      overlayEl.style.display = "none";
+      return;
+    }
+    resetGame();
+  });
 
   // ── Per-game frame runners ─────────────────────────────────────────────────
 
@@ -2921,6 +3175,326 @@ export function buildGames(actions: ViewActions): ViewHost {
     }
   }
 
+  function tick2048(dt: number, nowMs: number, ctx: CanvasRenderingContext2D) {
+    if (!gameOver && countdown > 0) countdown = Math.max(0, countdown - dt);
+
+    const rr = (X: number, Y: number, W: number, H: number, r: number, fill: string) => {
+      ctx.beginPath();
+      ctx.roundRect(X, Y, W, H, r);
+      ctx.fillStyle = fill;
+      ctx.fill();
+    };
+    const drawTile = (v: number, r: number, c: number, s: number) => {
+      const X = B2048_OX + B2048_G + c * (B2048_T + B2048_G) + B2048_T / 2;
+      const Y = B2048_OY + B2048_G + r * (B2048_T + B2048_G) + B2048_T / 2;
+      const w = B2048_T * s;
+      rr(X - w / 2, Y - w / 2, w, w, 8 * s, COL_2048[v] || "#e5bb58");
+      ctx.fillStyle = v >= 2048 ? "#2a1f10" : "#f4efe7";
+      ctx.font = `700 ${(v < 100 ? 18 : v < 1000 ? 15 : 12.5) * s}px system-ui`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(String(v), X, Y + 1);
+    };
+
+    const g = ctx.createLinearGradient(0, 0, 0, STAGE_H);
+    g.addColorStop(0, "#17161a");
+    g.addColorStop(1, "#1d1a18");
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+
+    rr(B2048_OX, B2048_OY, B2048_S, B2048_S, 13, "#121114");
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 4; c++) {
+        rr(B2048_OX + B2048_G + c * (B2048_T + B2048_G), B2048_OY + B2048_G + r * (B2048_T + B2048_G), B2048_T, B2048_T, 8, "rgba(255,255,255,.045)");
+      }
+    }
+
+    const p = g2048Anim ? Math.min(1, (nowMs - g2048Anim.t) / 110) : 1;
+    const ease = 1 - Math.pow(1 - p, 3);
+    const lerp = (a: number, b: number) => a + (b - a) * ease;
+    if (g2048Anim) {
+      for (const q of g2048Anim.ghosts) {
+        if (q.from) drawTile(q.v, lerp(q.from[0], q.r), lerp(q.from[1], q.c), 1);
+      }
+    }
+    for (const q of g2048Tiles) {
+      if (g2048Anim && q.from) {
+        drawTile(q.old ?? q.v, lerp(q.from[0], q.r), lerp(q.from[1], q.c), 1);
+        continue;
+      }
+      let s = 1;
+      if (q.born) s = Math.min(1, 0.5 + (nowMs - q.born) / 220);
+      if (q.pop) {
+        const k = (nowMs - q.pop) / 150;
+        if (k < 1) s = 1 + 0.13 * Math.sin(k * Math.PI);
+      }
+      drawTile(q.v, q.r, q.c, s);
+    }
+
+    if (g2048Mood > 0 && g2048Mood < 90) {
+      g2048Mood -= dt;
+      if (g2048Mood <= 0) {
+        g2048Bot.eyeOverride = null;
+        g2048Bot.eyeOverrideUntil = 0;
+      }
+    }
+    g2048Bot.update(dt);
+    ctx.save();
+    ctx.translate(100 - 38, 92 - 38);
+    g2048Bot.draw(ctx, 76, 76);
+    ctx.restore();
+
+    const top = Math.max(2, ...g2048Tiles.map((q) => q.v));
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = "500 11px system-ui";
+    ctx.fillStyle = "#8e939c";
+    ctx.fillText(`Top tile ${top}`, 100, 146);
+    ctx.fillText("Arrows · WASD · drag", 496, 152);
+    for (const [k, X, Y] of [["↑", 496, 82], ["←", 472, 106], ["↓", 496, 106], ["→", 520, 106]] as const) {
+      rr(X - 10, Y - 10, 20, 20, 6, "rgba(255,255,255,.06)");
+      ctx.fillStyle = "#b9b4ac";
+      ctx.fillText(k, X, Y + 1);
+    }
+  }
+
+  function drawPickerCard(c: PickerCard, dt: number) {
+    const x = c.ctx;
+    const t = c.t;
+    x.clearRect(0, 0, 110, 142);
+
+    const rr = (X: number, Y: number, W: number, H: number, r: number, fill: string) => {
+      x.beginPath(); x.roundRect(X, Y, W, H, r); x.fillStyle = fill; x.fill();
+    };
+    const dot = (X: number, Y: number, r: number, f: string) => {
+      x.beginPath(); x.arc(X, Y, r, 0, Math.PI * 2); x.fillStyle = f; x.fill();
+    };
+    const sky = (a: string, b: string) => {
+      const g = x.createLinearGradient(0, 0, 0, 142);
+      g.addColorStop(0, a); g.addColorStop(1, b);
+      x.fillStyle = g; x.fillRect(0, 0, 110, 142);
+    };
+    const star = (X: number, Y: number, r: number, f: string) => {
+      x.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / 5;
+        const q = i % 2 ? r * 0.46 : r;
+        x.lineTo(X + Math.cos(a) * q, Y + Math.sin(a) * q);
+      }
+      x.closePath(); x.fillStyle = f; x.fill();
+    };
+    const momo = (cx: number, cy: number, s: number, rot = 0) => {
+      x.save(); x.translate(cx, cy); x.rotate(rot); x.translate(-s / 2, -s / 2);
+      c.bot.draw(x, s, s);
+      x.restore();
+    };
+    const lerp = (a: number, b: number, u: number) => a + (b - a) * u;
+    const easeOut = (u: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, u)), 3);
+
+    if (c.id === "starcatch") {
+      sky("#171b2e", "#2c2a40");
+      [[14, 18], [38, 40], [92, 56], [70, 14], [22, 66], [99, 24], [56, 62]].forEach(([X, Y], i) =>
+        dot(X, Y, 0.9, `rgba(240,232,214,${0.45 + 0.3 * Math.sin(t * 2 + i)})`),
+      );
+      dot(86, 27, 9, "#eadfc4"); dot(82, 24, 8.5, "#1c2033");
+      if (!c.hot || t >= 1.3) {
+        star(42, 30, 8, "#e8b65a"); star(76, 62, 5, "#d9a85a");
+      } else if (t < 1.0) {
+        const y1 = 30 + t * 95, y2 = 62 + t * 95;
+        x.save(); x.shadowColor = "#38BDF8"; x.shadowBlur = 12;
+        if (y1 < 120) star(42, y1, 8, "#7DD3FC");
+        if (y2 < 120) star(76, y2, 5, "#7DD3FC");
+        x.restore();
+      } else {
+        x.save(); x.globalAlpha = (t - 1.0) / 0.3;
+        star(42, 30, 8, "#e8b65a"); star(76, 62, 5, "#d9a85a");
+        x.restore();
+      }
+      x.fillStyle = "#232437";
+      x.beginPath(); x.moveTo(0, 118); x.quadraticCurveTo(30, 92, 66, 116); x.quadraticCurveTo(90, 100, 110, 112); x.lineTo(110, 142); x.lineTo(0, 142); x.fill();
+      x.fillStyle = "#1a1c2a"; x.fillRect(0, 122, 110, 20);
+      momo(55, 104, 56);
+    } else if (c.id === "fruitslasher") {
+      sky("#33221a", "#1d1411");
+      x.strokeStyle = "rgba(255,220,185,0.05)"; x.lineWidth = 1;
+      for (let X = 18; X < 110; X += 27) { x.beginPath(); x.moveTo(X, 0); x.lineTo(X, 142); x.stroke(); }
+      const cx = 55, cy = 48;
+      if (!c.hot) {
+        x.save(); x.translate(cx, cy);
+        const r = 20;
+        const g = x.createRadialGradient(-r * 0.3, -r * 0.35, 2, 0, 0, r * 1.1);
+        g.addColorStop(0, "#4ADE80"); g.addColorStop(0.55, "#15803D"); g.addColorStop(1, "#052E16");
+        x.fillStyle = g; x.beginPath(); x.ellipse(0, 0, r * 1.1, r * 0.92, 0, 0, Math.PI * 2); x.fill();
+        x.strokeStyle = "#064E3B"; x.lineWidth = 2;
+        for (const sx of [-6.5, 0, 6.5]) { x.beginPath(); x.moveTo(sx, -r * 0.82); x.quadraticCurveTo(sx + 2.8, 0, sx, r * 0.82); x.stroke(); }
+        x.fillStyle = "rgba(255,255,255,0.28)";
+        x.beginPath(); x.ellipse(-r * 0.32, -r * 0.32, r * 0.25, r * 0.13, -0.5, 0, Math.PI * 2); x.fill();
+        x.restore();
+      } else {
+        if (t > 0.12) {
+          const sp = Math.min(1, (t - 0.12) / 0.25);
+          const mist = x.createRadialGradient(cx, cy, 2, cx, cy, 62 * sp);
+          mist.addColorStop(0, `rgba(220, 38, 38, ${0.25 * (1 - Math.min(0.55, t * 0.35))})`);
+          mist.addColorStop(1, "transparent");
+          x.fillStyle = mist; x.fillRect(0, 0, 110, 142);
+          for (const d of c.drops) {
+            if (t < 1.3) { d.x += d.vx * dt; d.y += d.vy * dt; d.vy += 170 * dt; d.vx *= 0.96; d.x = Math.max(4, Math.min(106, d.x)); d.y = Math.min(138, d.y); }
+            else if (d.drip && d.y < 138) d.y += 6 * dt;
+            const alpha = Math.max(0.25, 1 - Math.max(0, t - 1.2) * 0.35);
+            x.fillStyle = `rgba(225, 48, 48, ${alpha})`;
+            x.beginPath(); x.arc(d.x, d.y, d.r, 0, Math.PI * 2); x.fill();
+          }
+        }
+        const half = (hx: number, hy: number, r: number, rot: number, side: number) => {
+          x.save(); x.translate(hx, hy); x.rotate(rot);
+          const a1 = side < 0 ? Math.PI / 2 : -Math.PI / 2, a2 = side < 0 ? Math.PI * 1.5 : Math.PI / 2;
+          const rg = x.createRadialGradient(0, 0, r * 0.7, 0, 0, r);
+          rg.addColorStop(0, "#22C55E"); rg.addColorStop(1, "#14532D");
+          x.fillStyle = rg; x.beginPath(); x.arc(0, 0, r, a1, a2); x.closePath(); x.fill();
+          x.fillStyle = "#ECFDF5"; x.beginPath(); x.arc(0, 0, r * 0.86, a1, a2); x.closePath(); x.fill();
+          const fg = x.createRadialGradient(side * 2, 0, 1, 0, 0, r * 0.8);
+          fg.addColorStop(0, "#F87171"); fg.addColorStop(0.7, "#DC2626"); fg.addColorStop(1, "#991B1B");
+          x.fillStyle = fg; x.beginPath(); x.arc(0, 0, r * 0.78, a1, a2); x.closePath(); x.fill();
+          x.fillStyle = "#18181B";
+          for (const dy of [-5, 0, 5]) { x.beginPath(); x.ellipse(side * 5, dy, 0.95, 1.5, 0.2 * side, 0, Math.PI * 2); x.fill(); }
+          x.restore();
+        };
+        const fallT = Math.max(0, t - 0.14);
+        const sep = Math.min(26, fallT * 36), dropY = 0.5 * 210 * fallT * fallT;
+        const halfAlpha = Math.max(0, 1 - Math.max(0, (cy + dropY - 108) / 36));
+        if (halfAlpha > 0.02) {
+          x.save(); x.globalAlpha = halfAlpha;
+          half(cx - 3 - sep, cy + dropY, 19, 0.55 - fallT * 1.4, -1);
+          half(cx + 3 + sep, cy + dropY, 19, 0.55 + fallT * 1.5, 1);
+          x.restore();
+        }
+        const k = Math.min(1, t / 0.14);
+        const a = t < 0.18 ? 1 : Math.max(0, 1 - (t - 0.18) / 0.25);
+        if (k > 0.02 && a > 0.01) {
+          const steps = 22, pts: Array<{ x: number; y: number; u: number }> = [];
+          for (let i = 0; i <= steps; i++) {
+            const u = (i / steps) * k;
+            pts.push({ x: (1 - u) * (1 - u) * 12 + 2 * (1 - u) * u * 50 + u * u * 98, y: (1 - u) * (1 - u) * 72 + 2 * (1 - u) * u * 34 + u * u * 22, u: i / steps });
+          }
+          x.save(); x.globalAlpha = a; x.shadowColor = "rgba(226,232,240,0.7)"; x.shadowBlur = 6; x.fillStyle = "#F8FAFC";
+          x.beginPath();
+          for (let i = 0; i < pts.length; i++) {
+            const p = pts[i], nxt = pts[Math.min(pts.length - 1, i + 1)], prv = pts[Math.max(0, i - 1)];
+            const dx = nxt.x - prv.x, dy = nxt.y - prv.y, len = Math.hypot(dx, dy) || 1, w = Math.sin(p.u * Math.PI) * 3;
+            if (i === 0) x.moveTo(p.x - (dy / len) * w, p.y + (dx / len) * w);
+            else x.lineTo(p.x - (dy / len) * w, p.y + (dx / len) * w);
+          }
+          for (let i = pts.length - 1; i >= 0; i--) {
+            const p = pts[i], nxt = pts[Math.min(pts.length - 1, i + 1)], prv = pts[Math.max(0, i - 1)];
+            const dx = nxt.x - prv.x, dy = nxt.y - prv.y, len = Math.hypot(dx, dy) || 1, w = Math.sin(p.u * Math.PI) * 3;
+            x.lineTo(p.x + (dy / len) * w, p.y - (dx / len) * w);
+          }
+          x.closePath(); x.fill(); x.restore();
+        }
+        if (t > 0.06 && t < 0.34) {
+          x.save(); x.globalAlpha = 1 - (t - 0.06) / 0.28; x.strokeStyle = "#FFFBEB"; x.lineWidth = 1.4;
+          for (let i = 0; i < 4; i++) {
+            const ang = -0.8 + i * 1.1, r1 = 4 + (t - 0.06) * 45, r2 = r1 + 6;
+            x.beginPath(); x.moveTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1); x.lineTo(cx + Math.cos(ang) * r2, cy + Math.sin(ang) * r2); x.stroke();
+          }
+          x.restore();
+        }
+      }
+      momo(55, 110, 50);
+    } else if (c.id === "brickbreaker") {
+      sky("#1b222b", "#161a20");
+      if (!c.hot || t >= 1.35) {
+        c.bricks.forEach((bk) => { if (bk.alive) rr(bk.x, bk.y, bk.w, bk.h, 3, bk.c); });
+        x.setLineDash([2, 4]); x.strokeStyle = "rgba(255,255,255,.22)";
+        x.beginPath(); x.moveTo(68, 60); x.lineTo(50, 90); x.lineTo(56, 118); x.stroke();
+        x.setLineDash([]);
+        momo(50, 90, 42, 0);
+        rr(34, 122, 46, 7, 3.5, "#d8d3ca");
+      } else {
+        let mx: number, my: number, padX: number;
+        if (t < 0.40) {
+          const u = easeOut(t / 0.40);
+          mx = lerp(50, 66, u); my = lerp(90, 54, u); padX = lerp(34, 24, u);
+        } else if (t < 0.92) {
+          const u = (t - 0.40) / 0.52;
+          mx = lerp(66, 44, u); my = lerp(54, 108, u * u); padX = lerp(24, 21, u);
+          if (c.bricks[10]?.alive) { c.bricks[10].alive = false; c.bricks[10].flash = 1; }
+          if (t > 0.46 && c.bricks[14]?.alive) { c.bricks[14].alive = false; c.bricks[14].flash = 1; }
+        } else {
+          const u = easeOut((t - 0.92) / 0.43);
+          mx = lerp(44, 50, u); my = lerp(108, 90, u); padX = lerp(21, 34, u);
+        }
+        c.bricks.forEach((bk) => {
+          if (bk.alive) rr(bk.x, bk.y, bk.w, bk.h, 3, bk.c);
+          else if (bk.flash > 0) {
+            bk.flash = Math.max(0, bk.flash - dt * 4.5);
+            x.save(); x.globalAlpha = bk.flash; rr(bk.x - 1, bk.y - 1, bk.w + 2, bk.h + 2, 3, "#ffffff"); x.restore();
+          }
+        });
+        momo(mx, my, 42, Math.sin(t * 5) * 0.14);
+        rr(padX, 122, 46, 7, 3.5, "#d8d3ca");
+      }
+    } else if (c.id === "momogalaga") {
+      sky("#141624", "#211d34");
+      const active = c.hot && t < 1.3;
+      [[14, 20], [92, 16], [26, 68], [86, 74], [54, 32], [38, 14], [76, 42], [18, 98], [94, 96]].forEach(([X, Y]) => {
+        if (!active) dot(X, Y, 0.9, "rgba(235,230,248,0.5)");
+        else rr(X, (Y + t * 185) % 142, 1.5, 14, 0.75, "rgba(186,230,253,0.72)");
+      });
+      const yOff = active ? -Math.sin((t / 1.3) * Math.PI) * 18 : 0;
+      x.save(); x.translate(55, 96 + yOff);
+      x.fillStyle = "#38BDF8";
+      x.beginPath(); x.moveTo(-7, 15); x.lineTo(-4.5, 24); x.lineTo(-2, 15); x.fill();
+      x.beginPath(); x.moveTo(2, 15); x.lineTo(4.5, 24); x.lineTo(7, 15); x.fill();
+      const wingG = x.createLinearGradient(0, -24, 0, 16);
+      wingG.addColorStop(0, "#E2E8F0"); wingG.addColorStop(1, "#64748B");
+      x.fillStyle = wingG;
+      x.beginPath();
+      x.moveTo(0, -25); x.lineTo(7, -10); x.lineTo(27, 8); x.lineTo(24, 15); x.lineTo(11, 11); x.lineTo(8, 16);
+      x.lineTo(-8, 16); x.lineTo(-11, 11); x.lineTo(-24, 15); x.lineTo(-27, 8); x.lineTo(-7, -10);
+      x.closePath(); x.fill();
+      x.fillStyle = "#c96c6b";
+      x.beginPath(); x.moveTo(-27, 8); x.lineTo(-18, 0); x.lineTo(-17, 11); x.lineTo(-24, 15); x.closePath(); x.fill();
+      x.beginPath(); x.moveTo(27, 8); x.lineTo(18, 0); x.lineTo(17, 11); x.lineTo(24, 15); x.closePath(); x.fill();
+      x.fillStyle = "#7DD3FC";
+      x.fillRect(-19, -5, 2, 8); x.fillRect(17, -5, 2, 8); x.fillRect(-1.2, -26, 2.4, 5);
+      x.fillStyle = "#0B1224"; x.beginPath(); x.ellipse(0, 2, 13, 10, 0, 0, Math.PI * 2); x.fill();
+      momo(0, 2, 40);
+      x.strokeStyle = "rgba(186, 230, 253, 0.45)"; x.lineWidth = 1;
+      x.beginPath(); x.arc(0, 2, 13, 0.15, Math.PI - 0.15); x.stroke();
+      x.restore();
+    } else {
+      sky("#2a2521", "#1f1c1a");
+      momo(55, 34, 44, 0);
+      rr(11, 51, 88, 80, 10, "#161412");
+      const drawTile = (v: string, bg: string, fg: string, X: number, Y: number, sc = 1) => {
+        x.save(); x.translate(X + 19, Y + 17); x.scale(sc, sc);
+        rr(-19, -17, 38, 34, 7, bg);
+        x.fillStyle = fg; x.font = `700 ${v === "2048" ? 12 : 15}px system-ui`;
+        x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(v, 0, 1);
+        x.restore();
+      };
+      const items: Array<[string, string, string, number, number, number]> = [
+        ["2", "#3a3a40", "#f3eee6", 15, 55, 0],
+        ["4", "#4a423b", "#f3eee6", 57, 55, 0.12],
+        ["8", "#80583d", "#f3eee6", 15, 93, 0.24],
+        ["2048", "#d9ae55", "#2a1f10", 57, 93, 0.36],
+      ];
+      if (!c.hot || t >= 1.3) {
+        items.forEach(([v, bg, fg, X, Y]) => drawTile(v, bg, fg, X, Y, 1));
+      } else {
+        items.forEach(([v, bg, fg, X, Y, delay], idx) => {
+          const lt = Math.max(0, Math.min(1, (t - delay) / 0.38));
+          const sc = 1 + 0.1 * Math.sin(lt * Math.PI);
+          if (idx === 3) {
+            x.save(); x.shadowColor = "rgba(217, 174, 85, 0.65)"; x.shadowBlur = 10 * Math.sin(lt * Math.PI);
+            drawTile(v, bg, fg, X, Y, sc); x.restore();
+          } else drawTile(v, bg, fg, X, Y, sc);
+        });
+      }
+    }
+  }
+
   return {
     el: root,
     sync() {
@@ -2935,12 +3509,22 @@ export function buildGames(actions: ViewActions): ViewHost {
       updateHud();
     },
     tick(nowMs: number) {
-      if (State.mode !== "expanded" || State.view !== "games" || !activeGame) {
+      if (State.mode !== "expanded" || State.view !== "games") {
         lastTickMs = nowMs;
         return false;
       }
       const dt = lastTickMs ? Math.min(0.05, (nowMs - lastTickMs) / 1000) : 0.016;
       lastTickMs = nowMs;
+
+      if (!activeGame) {
+        for (const c of pickerCards) {
+          if (c.hot) c.t += dt;
+          c.bot.update(dt);
+          drawPickerCard(c, dt);
+        }
+        return true;
+      }
+
       if (!gameOver) State.lastActivity = nowMs;
 
       const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -2958,6 +3542,7 @@ export function buildGames(actions: ViewActions): ViewHost {
       if (activeGame === "starcatch") tickStarCatcher(dt, t, ctx);
       else if (activeGame === "fruitslasher") tickFruitSlasher(dt, ctx);
       else if (activeGame === "brickbreaker") tickBrickBreaker(dt, t, ctx);
+      else if (activeGame === "g2048") tick2048(dt, nowMs, ctx);
       else tickMomoGalaga(dt, t, ctx);
 
       for (let i = parts.length - 1; i >= 0; i--) {
@@ -3023,7 +3608,7 @@ export function buildGames(actions: ViewActions): ViewHost {
         if (activeGame !== "brickbreaker" && activeGame !== "momogalaga") {
           ctx.font = "600 11px system-ui";
           ctx.fillStyle = "#E2E8F0";
-          ctx.fillText(activeGame === "fruitslasher" ? "Swipe to slice!" : "Get ready!", 0, 32);
+          ctx.fillText(activeGame === "fruitslasher" ? "Swipe to slice!" : activeGame === "g2048" ? "Slide to merge!" : "Get ready!", 0, 32);
         }
         ctx.restore();
       } else if (lastCountdownNum > 0 && !gameOver) {

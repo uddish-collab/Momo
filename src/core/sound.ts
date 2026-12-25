@@ -36,6 +36,8 @@ export type GameSfxKind =
   | "laser"
   | "explode"
   | "beam"
+  | "slide"
+  | "merge"
   | "victory"
   | "gameover";
 
@@ -299,6 +301,12 @@ class SoundEngine {
         break;
       case "beam":
         tone("sine", 260, 390, 0.18, 0.2);
+        break;
+      case "slide":
+        tone("sine", 300, 220, 0.05, 0.22);
+        break;
+      case "merge":
+        tone("triangle", 380, 570, 0.1, 0.35);
         break;
       case "victory":
         tone("triangle", 523, 523, 0.1, 0.38, 0);
