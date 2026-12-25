@@ -1760,81 +1760,111 @@ export function buildGames(actions: ViewActions): ViewHost {
             : b.kind === "slow" ? "#BAE6FD"
               : "#F43F5E";
 
-    const sway = Math.sin(b.age * 5.2) * 0.16;
-    const pulse = 1 + Math.sin(b.age * 7) * 0.08;
+    const sway = Math.sin(b.age * 4.8) * 0.14;
 
     ctx.save();
     ctx.translate(b.x, b.y);
     ctx.rotate(sway);
-    ctx.scale(pulse, pulse);
 
-    // Outer glowing aura
-    const aura = ctx.createRadialGradient(0, 0, 3, 0, 0, 17);
-    aura.addColorStop(0, col + "66");
+    // Subtle soft ambient glow behind the icon itself (no pill/rectangle)
+    const aura = ctx.createRadialGradient(0, 0, 2, 0, 0, 15);
+    aura.addColorStop(0, col + "55");
     aura.addColorStop(1, "rgba(0,0,0,0)");
     ctx.fillStyle = aura;
     ctx.beginPath();
-    ctx.arc(0, 0, 17, 0, Math.PI * 2);
+    ctx.arc(0, 0, 15, 0, Math.PI * 2);
     ctx.fill();
 
-    // Clean pill capsule
-    ctx.fillStyle = col;
-    ctx.beginPath();
-    ctx.roundRect(-13, -6.5, 26, 13, 6.5);
-    ctx.fill();
-
-    // Animated inner symbol
-    ctx.fillStyle = "#081018";
-    ctx.strokeStyle = "#081018";
-    ctx.lineWidth = 1.4;
-    ctx.lineCap = "round";
-
-    if (b.kind === "multi") {
-      // 3 orbiting mini dots
+    if (b.kind === "heart") {
+      // Popping, beating glossy red 3D heart
+      const beat = 1 + Math.abs(Math.sin(b.age * 6.5)) * 0.22;
+      ctx.scale(beat, beat);
+      const hg = ctx.createRadialGradient(-2.5, -3, 1, 0, 1, 10);
+      hg.addColorStop(0, "#FF9AA2");
+      hg.addColorStop(0.42, "#F43F5E");
+      hg.addColorStop(1, "#9F1239");
+      ctx.fillStyle = hg;
+      ctx.beginPath();
+      ctx.moveTo(0, 7.5);
+      ctx.bezierCurveTo(-10, 1.5, -10, -6.5, -4.5, -6.5);
+      ctx.bezierCurveTo(-1.5, -6.5, 0, -4, 0, -2.8);
+      ctx.bezierCurveTo(0, -4, 1.5, -6.5, 4.5, -6.5);
+      ctx.bezierCurveTo(10, -6.5, 10, 1.5, 0, 7.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,0.6)";
+      ctx.beginPath();
+      ctx.ellipse(-3.6, -3.2, 1.9, 1.0, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (b.kind === "multi") {
+      // 3 orbiting mini Momos
       for (let k = 0; k < 3; k++) {
-        const a = t * 5 + (k * Math.PI * 2) / 3;
+        const a = t * 4.5 + (k * Math.PI * 2) / 3;
+        const mx = Math.cos(a) * 6.5;
+        const my = Math.sin(a) * 4.5;
+        ctx.fillStyle = k === 0 ? "#38BDF8" : k === 1 ? "#F472B6" : "#4ADE80";
         ctx.beginPath();
-        ctx.arc(Math.cos(a) * 4.5, Math.sin(a) * 2.2, 1.9, 0, Math.PI * 2);
+        ctx.roundRect(mx - 3.6, my - 3.1, 7.2, 6.2, 2.2);
+        ctx.fill();
+        ctx.fillStyle = "#111318";
+        ctx.beginPath();
+        ctx.roundRect(mx - 2.4, my - 1.6, 4.8, 3.6, 1.4);
         ctx.fill();
       }
-    } else if (b.kind === "wide") {
-      const span = 5 + Math.sin(t * 7) * 1.5;
+    } else if (b.kind === "fire") {
+      // Flickering layered flame
+      const fh = 9 + Math.sin(t * 16) * 2.2;
+      ctx.fillStyle = "#EF4444";
       ctx.beginPath();
-      ctx.moveTo(-span, 0);
-      ctx.lineTo(span, 0);
-      ctx.moveTo(-span + 2.5, -2.5);
-      ctx.lineTo(-span, 0);
-      ctx.lineTo(-span + 2.5, 2.5);
-      ctx.moveTo(span - 2.5, -2.5);
-      ctx.lineTo(span, 0);
-      ctx.lineTo(span - 2.5, 2.5);
-      ctx.stroke();
+      ctx.moveTo(0, -fh);
+      ctx.quadraticCurveTo(8, -1, 5.5, 6);
+      ctx.quadraticCurveTo(0, 9, -5.5, 6);
+      ctx.quadraticCurveTo(-8, -1, 0, -fh);
+      ctx.fill();
+      ctx.fillStyle = "#FDE047";
+      ctx.beginPath();
+      ctx.moveTo(0, -fh * 0.55);
+      ctx.quadraticCurveTo(4, 0, 2.8, 5);
+      ctx.quadraticCurveTo(0, 6.8, -2.8, 5);
+      ctx.quadraticCurveTo(-4, 0, 0, -fh * 0.55);
+      ctx.fill();
     } else if (b.kind === "slow") {
-      // Rotating snowflake
-      ctx.rotate(t * 2.4);
+      // Rotating glowing ice crystal snowflake
+      ctx.rotate(t * 2.2);
+      ctx.strokeStyle = "#E0F2FE";
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = "round";
       for (let k = 0; k < 3; k++) {
         ctx.rotate(Math.PI / 3);
         ctx.beginPath();
-        ctx.moveTo(-4.5, 0);
-        ctx.lineTo(4.5, 0);
+        ctx.moveTo(-7.5, 0);
+        ctx.lineTo(7.5, 0);
+        ctx.moveTo(-5, -2.2);
+        ctx.lineTo(-3, 0);
+        ctx.lineTo(-5, 2.2);
+        ctx.moveTo(5, -2.2);
+        ctx.lineTo(3, 0);
+        ctx.lineTo(5, 2.2);
         ctx.stroke();
       }
-    } else if (b.kind === "fire") {
-      // Flickering flame tongue
-      const fh = 4 + Math.sin(t * 16) * 1.2;
-      ctx.beginPath();
-      ctx.moveTo(-3.5, 3.5);
-      ctx.quadraticCurveTo(0, -fh - 2, 3.5, 3.5);
-      ctx.closePath();
-      ctx.fill();
     } else {
-      // Beating heart
-      const hs = 1 + Math.sin(t * 8) * 0.14;
-      ctx.scale(hs, hs);
-      ctx.font = "700 10px system-ui";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("♥", 0, 0.5);
+      // Pulsing emerald wide-paddle arrows
+      const span = 7 + Math.sin(t * 7) * 1.8;
+      ctx.fillStyle = "#4ADE80";
+      ctx.beginPath();
+      ctx.roundRect(-span, -2.2, span * 2, 4.4, 2.2);
+      ctx.fill();
+      ctx.strokeStyle = "#DCFCE7";
+      ctx.lineWidth = 1.6;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(-span - 1.5, -3);
+      ctx.lineTo(-span - 4.5, 0);
+      ctx.lineTo(-span - 1.5, 3);
+      ctx.moveTo(span + 1.5, -3);
+      ctx.lineTo(span + 4.5, 0);
+      ctx.lineTo(span + 1.5, 3);
+      ctx.stroke();
     }
     ctx.restore();
   }
