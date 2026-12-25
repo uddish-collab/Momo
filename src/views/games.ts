@@ -6,7 +6,7 @@ import type { ViewActions, ViewHost } from "./views";
 import { State } from "../core/state";
 import { BotEngine, hexToRGB } from "../momo/engine";
 
-type GameId = "starcatch" | "fruitslasher" | "brickbreaker";
+type GameId = "starcatch" | "fruitslasher" | "brickbreaker" | "momogalaga";
 
 const BEST_STORAGE_KEY = "momo.games.best.v1";
 const LEGACY_STAR_KEY = "momo.games.starcatch.best.v1";
@@ -346,6 +346,7 @@ export function buildGames(actions: ViewActions): ViewHost {
       { id: "starcatch", title: "Star Catcher", icon: "★", style: "color:#F5A524;background:rgba(245,165,36,0.14);border-color:rgba(245,165,36,0.35)" },
       { id: "fruitslasher", title: "Fruit Slasher", icon: "🍉", style: "color:#F43F5E;background:rgba(244,63,94,0.14);border-color:rgba(244,63,94,0.35)" },
       { id: "brickbreaker", title: "Brick Breaker", icon: "🧱", style: "color:#38BDF8;background:rgba(56,189,248,0.14);border-color:rgba(56,189,248,0.35)" },
+      { id: "momogalaga", title: "Momo Galaga", icon: "🚀", style: "color:#A78BFA;background:rgba(167,139,250,0.14);border-color:rgba(167,139,250,0.35)" },
     ];
     for (const g of entries) {
       pickerEl.append(
@@ -473,6 +474,77 @@ export function buildGames(actions: ViewActions): ViewHost {
   let fwFlashes: Array<{ x: number; y: number; col: string; a: number }> = [];
   let fwSpawnT = 0.1;
 
+  // Momo Galaga state
+  interface GalagaEnemy {
+    id: number;
+    baseX: number;
+    baseY: number;
+    x: number;
+    y: number;
+    kind: 0 | 1 | 2;
+    hp: number;
+    hitOnce: boolean;
+    col: string;
+    phase: number;
+    enterT: number;
+    enterDelay: number;
+    enterSide: -1 | 1;
+    heading: number;
+    state: "entering" | "grid" | "diving" | "beam" | "challenge";
+    diveT: number;
+    diveStartX: number;
+    diveStartY: number;
+    diveDir: -1 | 1;
+    shotFired: boolean;
+    beamT: number;
+    hasCaptured: boolean;
+  }
+  interface GalagaBuff {
+    x: number;
+    y: number;
+    vy: number;
+    age: number;
+    kind: "dual" | "rapid" | "heart";
+  }
+  const GALAGA_PALETTES: Array<[string, string, string]> = [
+    ["#22C55E", "#F43F5E", "#FACC15"],
+    ["#38BDF8", "#818CF8", "#E879F9"],
+    ["#FB923C", "#EF4444", "#FBBF24"],
+    ["#4ADE80", "#22D3EE", "#A3E635"],
+    ["#F472B6", "#C084FC", "#7DD3FC"],
+  ];
+  const galagaStars = Array.from({ length: 90 }, (_, i) => {
+    const layer = i % 3;
+    return {
+      x: Math.random() * STAGE_W,
+      y: Math.random() * STAGE_H,
+      vy: layer === 0 ? 10 : layer === 1 ? 20 : 34,
+      r: layer === 0 ? 0.9 : layer === 1 ? 1.2 : 1.6,
+      col: ["#EF4444", "#38BDF8", "#FDE047", "#FFFFFF"][i % 4],
+      p: Math.random() * 6.28,
+    };
+  });
+  let mgWave = 1;
+  let mgShipX = STAGE_W / 2;
+  let mgTargetX = STAGE_W / 2;
+  let mgPrevX = STAGE_W / 2;
+  let mgFireT = 0;
+  let mgEnemyFireT = 0.9;
+  let mgDualT = 0;
+  let mgDualPermanent = false;
+  let mgCaptured = false;
+  let mgRapidT = 0;
+  let mgInvulnT = 0;
+  let mgLasers: Array<{ x: number; y: number; vx: number; vy: number }> = [];
+  let mgELasers: Array<{ x: number; y: number; vx: number; vy: number }> = [];
+  let mgEnemies: GalagaEnemy[] = [];
+  let mgBuffs: GalagaBuff[] = [];
+  let mgWaves: Array<{ x: number; y: number; age: number; col: string }> = [];
+
+  function isGalagaChallenging(s: number) {
+    return s >= 3 && (s - 3) % 4 === 0;
+  }
+
   function setPill(el: HTMLElement, show: boolean, text = "", style = "") {
     el.style.display = show ? "inline-block" : "none";
     if (show) {
@@ -501,12 +573,17 @@ export function buildGames(actions: ViewActions): ViewHost {
       setPill(fxPill2, fsFrenzyT > 0, "🔥 FRENZY", "color:#FED7AA;background:rgba(249,115,22,0.22)");
       setPill(fxPill3, fsDoubleT > 0, "2× SCORE", "color:#FDE047;background:rgba(234,179,8,0.2)");
       setPill(fxPill4, false);
-    } else {
+    } else if (activeGame === "brickbreaker") {
       const lv = BRICK_LEVELS[bbLevel];
       setPill(fxPill1, true, `${bbLevel + 1} · ${lv.name}`, `color:${lv.accent};background:rgba(255,255,255,0.08)`);
       setPill(fxPill2, bbWideT > 0, "↔ WIDE", "color:#4ADE80;background:rgba(74,222,128,0.18)");
       setPill(fxPill3, bbFireT > 0, "🔥 FIERY", "color:#FB923C;background:rgba(249,115,22,0.2)");
       setPill(fxPill4, bbSlowT > 0, "❄ SLOW", "color:#BAE6FD;background:rgba(56,189,248,0.2)");
+    } else {
+      setPill(fxPill1, true, isGalagaChallenging(mgWave) ? `Challenging ${mgWave}` : `Stage ${mgWave}`, "color:#BAE6FD;background:rgba(56,189,248,0.16)");
+      setPill(fxPill2, mgDualT > 0 || mgDualPermanent, "DUAL FIGHTER", "color:#FDE047;background:rgba(234,179,8,0.2)");
+      setPill(fxPill3, mgRapidT > 0, "RAPID", "color:#4ADE80;background:rgba(74,222,128,0.18)");
+      setPill(fxPill4, false);
     }
   }
 
@@ -533,6 +610,49 @@ export function buildGames(actions: ViewActions): ViewHost {
           color: lv.rows[r],
           flash: 0,
         });
+      }
+    }
+  }
+
+  function spawnGalagaWave() {
+    mgEnemies = [];
+    const challenge = isGalagaChallenging(mgWave);
+    const pal = GALAGA_PALETTES[(mgWave - 1) % GALAGA_PALETTES.length];
+    const cols = 10;
+    const startX = (STAGE_W - (cols - 1) * 38) / 2;
+    let idx = 0;
+    for (let r = 0; r < 5; r++) {
+      for (let col = 0; col < cols; col++) {
+        if (r === 0 && (col < 3 || col > 6)) continue;
+        if (r === 1 && (col < 1 || col > 8)) continue;
+        const kind: 0 | 1 | 2 = r === 0 ? 2 : r <= 2 ? 1 : 0;
+        const side: -1 | 1 = col < 5 ? -1 : 1;
+        const squad = Math.floor(idx / 8);
+        mgEnemies.push({
+          id: idx + 1,
+          baseX: startX + col * 38,
+          baseY: 20 + r * 17,
+          x: STAGE_W / 2 + side * 260,
+          y: -25,
+          kind,
+          hp: kind === 2 ? 2 : 1,
+          hitOnce: false,
+          col: pal[kind === 2 ? 0 : kind === 1 ? 1 : 2],
+          phase: col * 0.4 + r,
+          enterT: 0,
+          enterDelay: squad * 0.65 + (idx % 8) * 0.08,
+          enterSide: side,
+          heading: 0,
+          state: challenge ? "challenge" : "entering",
+          diveT: 0,
+          diveStartX: 0,
+          diveStartY: 0,
+          diveDir: side,
+          shotFired: false,
+          beamT: 0,
+          hasCaptured: false,
+        });
+        idx++;
       }
     }
   }
@@ -609,6 +729,25 @@ export function buildGames(actions: ViewActions): ViewHost {
       buildBrickLevel();
       spawnMomoBall();
       canvas.style.cursor = "default";
+    } else if (activeGame === "momogalaga") {
+      mgWave = 1;
+      mgShipX = STAGE_W / 2;
+      mgTargetX = STAGE_W / 2;
+      mgPrevX = STAGE_W / 2;
+      mgFireT = 0;
+      mgEnemyFireT = 0.9;
+      mgDualT = 0;
+      mgDualPermanent = false;
+      mgCaptured = false;
+      mgRapidT = 0;
+      mgInvulnT = 0;
+      mgLasers = [];
+      mgELasers = [];
+      mgBuffs = [];
+      mgWaves = [];
+      playerBot.setState("idle", true);
+      spawnGalagaWave();
+      canvas.style.cursor = "default";
     }
     updateHud();
     State.notify();
@@ -616,7 +755,11 @@ export function buildGames(actions: ViewActions): ViewHost {
 
   function enterGame(id: GameId) {
     activeGame = id;
-    titleEl.textContent = id === "starcatch" ? "Star Catcher" : id === "fruitslasher" ? "Fruit Slasher" : "Brick Breaker";
+    titleEl.textContent =
+      id === "starcatch" ? "Star Catcher"
+        : id === "fruitslasher" ? "Fruit Slasher"
+          : id === "brickbreaker" ? "Brick Breaker"
+            : "Momo Galaga";
     pickerEl.style.display = "none";
     stageEl.style.display = "flex";
     resetGame();
@@ -1345,6 +1488,8 @@ export function buildGames(actions: ViewActions): ViewHost {
       targetX = Math.max(24, Math.min(STAGE_W - 24, x));
     } else if (activeGame === "brickbreaker") {
       bbTargetPadX = x;
+    } else if (activeGame === "momogalaga") {
+      mgTargetX = Math.max(22, Math.min(STAGE_W - 22, x));
     } else {
       const prev = fsTrail[fsTrail.length - 1];
       fsTrail.push({ x, y, life: 0 });
@@ -1355,7 +1500,7 @@ export function buildGames(actions: ViewActions): ViewHost {
 
   window.addEventListener("keydown", (e) => {
     if (State.mode !== "expanded" || State.view !== "games") return;
-    if ((activeGame === "starcatch" || activeGame === "brickbreaker") && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
+    if ((activeGame === "starcatch" || activeGame === "brickbreaker" || activeGame === "momogalaga") && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
       e.preventDefault();
       keys.add(e.code);
       State.lastActivity = performance.now();
@@ -2208,6 +2353,540 @@ export function buildGames(actions: ViewActions): ViewHost {
     ctx.restore();
   }
 
+  function drawGalagaShip(ctx: CanvasRenderingContext2D, x: number, y: number, tilt: number, t: number) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(tilt);
+    if (mgInvulnT > 0 && Math.floor(t * 14) % 2 === 0) ctx.globalAlpha = 0.4;
+
+    // Steady twin plasma thrusters (no flickering)
+    ctx.fillStyle = "#38BDF8";
+    ctx.beginPath();
+    ctx.moveTo(-7.5, 9);
+    ctx.lineTo(-5, 16);
+    ctx.lineTo(-2.5, 9);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(2.5, 9);
+    ctx.lineTo(5, 16);
+    ctx.lineTo(7.5, 9);
+    ctx.fill();
+
+    // Sleek shaded Galaga Starfighter hull & swept wings
+    const wingG = ctx.createLinearGradient(0, -16, 0, 11);
+    wingG.addColorStop(0, "#F8FAFC");
+    wingG.addColorStop(1, "#94A3B8");
+    ctx.fillStyle = wingG;
+    ctx.beginPath();
+    ctx.moveTo(0, -17);
+    ctx.lineTo(5, -7);
+    ctx.lineTo(19, 5);
+    ctx.lineTo(19, 10);
+    ctx.lineTo(11, 8);
+    ctx.lineTo(8, 11);
+    ctx.lineTo(-8, 11);
+    ctx.lineTo(-11, 8);
+    ctx.lineTo(-19, 10);
+    ctx.lineTo(-19, 5);
+    ctx.lineTo(-5, -7);
+    ctx.closePath();
+    ctx.fill();
+
+    // Red wing accents & twin forward laser cannons
+    ctx.fillStyle = "#EF4444";
+    ctx.beginPath();
+    ctx.moveTo(-19, 5);
+    ctx.lineTo(-13, 0);
+    ctx.lineTo(-13, 8);
+    ctx.lineTo(-19, 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(19, 5);
+    ctx.lineTo(13, 0);
+    ctx.lineTo(13, 8);
+    ctx.lineTo(19, 10);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = "#38BDF8";
+    ctx.fillRect(-16, -5, 2.2, 8);
+    ctx.fillRect(13.8, -5, 2.2, 8);
+    ctx.fillRect(-1.4, -18, 2.8, 5);
+
+    // Open crystal cockpit rim + full uncropped real BotEngine Momo piloting!
+    ctx.fillStyle = "#0B1224";
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 10.5, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(-17, -18);
+    playerBot.draw(ctx, 34, 34);
+    ctx.restore();
+
+    ctx.strokeStyle = "rgba(186, 230, 253, 0.5)";
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.arc(0, 1, 10.5, 0.15, Math.PI - 0.15);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawGalagaBuff(ctx: CanvasRenderingContext2D, b: GalagaBuff, t: number) {
+    const col = b.kind === "dual" ? "#FDE047" : b.kind === "rapid" ? "#4ADE80" : "#F43F5E";
+    const sway = Math.sin(b.age * 4.5) * 0.14;
+
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    ctx.rotate(sway);
+
+    const aura = ctx.createRadialGradient(0, 0, 2, 0, 0, 16);
+    aura.addColorStop(0, col + "55");
+    aura.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, 0, 16, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (b.kind === "dual") {
+      // Two glowing mini Galaga starfighters side-by-side
+      const gap = 5 + Math.sin(t * 6) * 1.2;
+      for (const s of [-1, 1]) {
+        ctx.save();
+        ctx.translate(s * gap, 0);
+        ctx.fillStyle = "#FDE047";
+        ctx.beginPath();
+        ctx.moveTo(0, -6);
+        ctx.lineTo(4.5, 4);
+        ctx.lineTo(0, 2);
+        ctx.lineTo(-4.5, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (b.kind === "rapid") {
+      // Triple upward-streaming neon laser bolts inside rotating ring
+      ctx.save();
+      ctx.rotate(t * 2.5);
+      ctx.strokeStyle = "rgba(74, 222, 128, 0.7)";
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 8.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = "#4ADE80";
+      const off = (t * 28) % 6;
+      for (const lx of [-3.5, 0, 3.5]) {
+        ctx.beginPath();
+        ctx.roundRect(lx - 1, -5 - off * 0.4, 2, 7, 1);
+        ctx.fill();
+      }
+    } else {
+      // Popping glossy red 3D heart
+      const beat = 1 + Math.abs(Math.sin(b.age * 6.5)) * 0.22;
+      ctx.scale(beat, beat);
+      const hg = ctx.createRadialGradient(-2.5, -3, 1, 0, 1, 10);
+      hg.addColorStop(0, "#FF9AA2");
+      hg.addColorStop(0.42, "#F43F5E");
+      hg.addColorStop(1, "#9F1239");
+      ctx.fillStyle = hg;
+      ctx.beginPath();
+      ctx.moveTo(0, 7.5);
+      ctx.bezierCurveTo(-10, 1.5, -10, -6.5, -4.5, -6.5);
+      ctx.bezierCurveTo(-1.5, -6.5, 0, -4, 0, -2.8);
+      ctx.bezierCurveTo(0, -4, 1.5, -6.5, 4.5, -6.5);
+      ctx.bezierCurveTo(10, -6.5, 10, 1.5, 0, 7.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = "rgba(255,255,255,0.6)";
+      ctx.beginPath();
+      ctx.ellipse(-3.6, -3.2, 1.9, 1.0, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawGalagaEnemy(ctx: CanvasRenderingContext2D, en: GalagaEnemy, t: number) {
+    const flap = Math.sin(t * 8.5 + en.phase) > 0 ? 1 : 0.72;
+    ctx.save();
+    ctx.translate(en.x, en.y);
+    ctx.rotate(en.heading);
+
+    // Flapping Galaga alien wings behind Momo
+    ctx.fillStyle = en.col;
+    const span = en.kind === 2 ? 14 : en.kind === 1 ? 11.5 : 10;
+    ctx.beginPath();
+    ctx.moveTo(-span * flap, -3);
+    ctx.lineTo(-4, -7);
+    ctx.lineTo(-4, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(span * flap, -3);
+    ctx.lineTo(4, -7);
+    ctx.lineTo(4, 5);
+    ctx.closePath();
+    ctx.fill();
+
+    // Real BotEngine Momo body inside!
+    const bot =
+      en.kind === 2 ? (en.hitOnce ? babyBots[2] : fieryBot)
+        : en.kind === 1 ? babyBots[4]
+          : babyBots[6];
+    const box = en.kind === 2 ? 22 : en.kind === 1 ? 19 : 17;
+    ctx.save();
+    ctx.translate(-box / 2, -box / 2);
+    bot.draw(ctx, box, box);
+    ctx.restore();
+
+    if (en.hasCaptured) {
+      ctx.save();
+      ctx.translate(0, -15);
+      ctx.scale(0.65, 0.65);
+      drawGalagaShip(ctx, 0, 0, 0, t);
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  function tickMomoGalaga(dt: number, t: number, ctx: CanvasRenderingContext2D) {
+    // 3-layer parallax arcade space background
+    const bg = ctx.createLinearGradient(0, 0, 0, STAGE_H);
+    bg.addColorStop(0, "#000000");
+    bg.addColorStop(1, "#040714");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+
+    for (const s of galagaStars) {
+      s.y = (s.y + s.vy * dt) % STAGE_H;
+      ctx.globalAlpha = 0.35 + 0.55 * (0.5 + 0.5 * Math.sin(t * 4 + s.p));
+      ctx.fillStyle = s.col;
+      ctx.fillRect(s.x, s.y, s.r, s.r);
+    }
+    ctx.globalAlpha = 1;
+
+    fieryBot.update(dt);
+    babyBots[2].update(dt);
+    babyBots[4].update(dt);
+    babyBots[6].update(dt);
+
+    const dualActive = mgDualPermanent || mgDualT > 0;
+    const challenge = isGalagaChallenging(mgWave);
+
+    if (!gameOver) {
+      if (keys.has("ArrowLeft")) mgTargetX = Math.max(20, mgTargetX - 245 * dt);
+      if (keys.has("ArrowRight")) mgTargetX = Math.min(STAGE_W - 20, mgTargetX + 245 * dt);
+      const margin = dualActive ? 28 : 16;
+      mgTargetX = Math.max(margin, Math.min(STAGE_W - margin, mgTargetX));
+      mgPrevX = mgShipX;
+      mgShipX += (mgTargetX - mgShipX) * Math.min(1, dt * 13);
+
+      if (mgDualT > 0) { mgDualT = Math.max(0, mgDualT - dt); if (mgDualT === 0) updateHud(); }
+      if (mgRapidT > 0) { mgRapidT = Math.max(0, mgRapidT - dt); if (mgRapidT === 0) updateHud(); }
+      if (mgInvulnT > 0) mgInvulnT = Math.max(0, mgInvulnT - dt);
+      if (countdown > 0) countdown = Math.max(0, countdown - dt);
+
+      // Continuous automatic lasers (max 2 per ship = 2 single, 4 dual)
+      const maxLasers = dualActive ? 4 : 2;
+      mgFireT -= dt;
+      if (mgFireT <= 0 && mgLasers.length < maxLasers && countdown <= 1.2) {
+        mgFireT = mgRapidT > 0 ? 0.14 : 0.23;
+        if (dualActive) {
+          mgLasers.push({ x: mgShipX - 13, y: STAGE_H - 28, vx: 0, vy: -300 });
+          mgLasers.push({ x: mgShipX + 13, y: STAGE_H - 28, vx: 0, vy: -300 });
+        } else {
+          mgLasers.push({ x: mgShipX, y: STAGE_H - 28, vx: 0, vy: -300 });
+        }
+      }
+
+      // Diving & Boss Tractor Beam triggers once formation settles
+      const settled = mgEnemies.filter((e) => e.state === "grid");
+      const activeDivers = mgEnemies.filter((e) => e.state === "diving" || e.state === "beam").length;
+      mgEnemyFireT -= dt;
+      if (!challenge && mgEnemyFireT <= 0 && settled.length > 0 && activeDivers < 2) {
+        mgEnemyFireT = Math.max(0.9, 1.8 - mgWave * 0.06);
+        const pick = settled[Math.floor(Math.random() * settled.length)];
+        if (pick.kind === 2 && !dualActive && !mgCaptured && Math.random() < 0.35) {
+          pick.state = "beam";
+          pick.beamT = 0;
+          pick.diveStartX = pick.x;
+          pick.diveStartY = pick.y;
+        } else {
+          pick.state = "diving";
+          pick.diveT = 0;
+          pick.diveStartX = pick.x;
+          pick.diveStartY = pick.y;
+          pick.diveDir = mgShipX >= pick.x ? 1 : -1;
+          pick.shotFired = false;
+        }
+      }
+
+      // Player laser collisions
+      for (let i = mgLasers.length - 1; i >= 0; i--) {
+        const l = mgLasers[i];
+        l.x += l.vx * dt;
+        l.y += l.vy * dt;
+        if (l.y < -12) { mgLasers.splice(i, 1); continue; }
+        for (let j = mgEnemies.length - 1; j >= 0; j--) {
+          const en = mgEnemies[j];
+          if (Math.hypot(l.x - en.x, l.y - en.y) < 12) {
+            mgLasers.splice(i, 1);
+            en.hp--;
+            actions.blip();
+            if (en.hp <= 0) {
+              mgEnemies.splice(j, 1);
+              const diving = en.state === "diving" || en.state === "beam";
+              const pts = en.kind === 2 ? (diving ? 400 : 150) : en.kind === 1 ? (diving ? 160 : 80) : (diving ? 100 : 50);
+              score += pts;
+              burst(en.x, en.y, en.col, 11);
+              mgWaves.push({ x: en.x, y: en.y, age: 0, col: en.col });
+              pop(en.x, en.y, `+${pts}`, "#FDE047");
+              if (en.hasCaptured && diving) {
+                mgCaptured = false;
+                mgDualPermanent = true;
+                pop(en.x, en.y - 12, "DUAL FIGHTER!", "#38BDF8");
+              } else if (en.hasCaptured) {
+                mgCaptured = false;
+              }
+              if (Math.random() < 0.12) {
+                const kind = (["dual", "rapid", "heart"] as const)[Math.floor(Math.random() * 3)];
+                mgBuffs.push({ x: en.x, y: en.y, vy: 62, age: 0, kind });
+              }
+              updateHud();
+            } else {
+              en.hitOnce = true;
+              en.col = "#22D3EE";
+            }
+            break;
+          }
+        }
+      }
+
+      // Update enemies (snake entrance, breathing grid, diving arcs, tractor beam)
+      const breathe = 1 + Math.sin(t * 2.2) * 0.04;
+      for (let i = mgEnemies.length - 1; i >= 0; i--) {
+        const en = mgEnemies[i];
+        if (en.state === "entering" || en.state === "challenge") {
+          if (en.enterDelay > 0) { en.enterDelay -= dt; continue; }
+          en.enterT += dt * 0.55;
+          const p = en.enterT;
+          if (en.state === "challenge") {
+            const nx = STAGE_W / 2 + Math.sin(p * Math.PI * 2.2) * 230 * en.enterSide;
+            const ny = 24 + Math.sin(p * Math.PI * 4) * 48 + p * 120;
+            en.heading = Math.atan2(nx - en.x, ny - en.y) * 0.5;
+            en.x = nx;
+            en.y = ny;
+            if (p >= 1) { mgEnemies.splice(i, 1); continue; }
+          } else if (p >= 1) {
+            en.state = "grid";
+            en.heading = 0;
+          } else {
+            const ease = 1 - Math.pow(1 - p, 2);
+            const snake = Math.sin(p * Math.PI * 2.4) * 90 * (1 - p) * en.enterSide;
+            const loopY = Math.sin(p * Math.PI) * 65 * (1 - p);
+            const sx = STAGE_W / 2 + en.enterSide * 250;
+            const nx = sx + (en.baseX - sx) * ease + snake;
+            const ny = -20 + (en.baseY + 20) * ease + loopY;
+            en.heading = Math.atan2(nx - en.x, ny - en.y) * 0.4 * (1 - p);
+            en.x = nx;
+            en.y = ny;
+          }
+        } else if (en.state === "grid") {
+          const tx = STAGE_W / 2 + (en.baseX - STAGE_W / 2) * breathe + Math.sin(t * 1.1) * 14;
+          en.x += (tx - en.x) * Math.min(1, dt * 8);
+          en.y += (en.baseY - en.y) * Math.min(1, dt * 8);
+          en.heading *= 0.8;
+        } else if (en.state === "diving") {
+          en.diveT += dt * 0.46;
+          const p = en.diveT;
+          const nx = en.diveStartX + Math.sin(p * Math.PI * 2) * 62 * en.diveDir;
+          const ny = en.diveStartY + p * (STAGE_H - en.diveStartY + 28);
+          en.heading = Math.atan2(nx - en.x, ny - en.y) * 0.6;
+          en.x = nx;
+          en.y = ny;
+          if (!en.shotFired && p > 0.24) {
+            en.shotFired = true;
+            const dx = mgShipX - en.x;
+            const dy = (STAGE_H - 18) - en.y;
+            const len = Math.hypot(dx, dy) || 1;
+            mgELasers.push({ x: en.x, y: en.y + 6, vx: (dx / len) * 102, vy: (dy / len) * 102 });
+          }
+          if (en.y > STAGE_H + 16) {
+            en.y = -16;
+            en.state = "entering";
+            en.enterT = 0.72;
+            en.enterDelay = 0;
+            en.heading = 0;
+          }
+        } else if (en.state === "beam") {
+          en.beamT += dt;
+          if (en.beamT < 0.7) {
+            const p = en.beamT / 0.7;
+            en.x = en.diveStartX + (mgShipX - en.diveStartX) * 0.25 * p;
+            en.y = en.diveStartY + (STAGE_H - 86 - en.diveStartY) * p;
+          } else if (en.beamT < 3.0) {
+            if (!dualActive && !mgCaptured && mgInvulnT <= 0 && Math.abs(mgShipX - en.x) < 22) {
+              en.hasCaptured = true;
+              mgCaptured = true;
+              lives--;
+              mgInvulnT = 1.6;
+              pop(en.x, en.y + 20, "CAPTURED!", "#38BDF8");
+              updateHud();
+              if (lives <= 0) endGame(`Reached Stage ${mgWave}`);
+            }
+          } else {
+            en.state = "entering";
+            en.enterT = 0.65;
+            en.enterDelay = 0;
+          }
+        }
+
+        const hitHalf = dualActive ? 22 : 12;
+        if (mgInvulnT <= 0 && Math.abs(en.x - mgShipX) < hitHalf && Math.abs(en.y - (STAGE_H - 18)) < 14) {
+          mgEnemies.splice(i, 1);
+          burst(mgShipX, STAGE_H - 18, "#EF4444", 16);
+          mgWaves.push({ x: mgShipX, y: STAGE_H - 18, age: 0, col: "#EF4444" });
+          if (mgDualPermanent) { mgDualPermanent = false; mgInvulnT = 1.5; }
+          else { lives--; mgInvulnT = 1.6; }
+          updateHud();
+          if (lives <= 0) endGame(`Reached Stage ${mgWave}`);
+        }
+      }
+
+      for (let i = mgELasers.length - 1; i >= 0; i--) {
+        const b = mgELasers[i];
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        if (b.y > STAGE_H + 12 || b.x < -12 || b.x > STAGE_W + 12) { mgELasers.splice(i, 1); continue; }
+        const hitHalf = dualActive ? 22 : 11;
+        if (mgInvulnT <= 0 && Math.abs(b.x - mgShipX) < hitHalf && Math.abs(b.y - (STAGE_H - 18)) < 11) {
+          mgELasers.splice(i, 1);
+          burst(mgShipX, STAGE_H - 18, "#EF4444", 16);
+          mgWaves.push({ x: mgShipX, y: STAGE_H - 18, age: 0, col: "#EF4444" });
+          if (mgDualPermanent) { mgDualPermanent = false; mgInvulnT = 1.5; }
+          else { lives--; mgInvulnT = 1.6; }
+          updateHud();
+          if (lives <= 0) endGame(`Reached Stage ${mgWave}`);
+        }
+      }
+
+      for (let i = mgBuffs.length - 1; i >= 0; i--) {
+        const b = mgBuffs[i];
+        b.y += b.vy * dt;
+        b.age += dt;
+        if (Math.hypot(b.x - mgShipX, b.y - (STAGE_H - 20)) < 18) {
+          mgBuffs.splice(i, 1);
+          actions.blip();
+          if (b.kind === "dual") {
+            mgDualT = 8;
+            pop(b.x, STAGE_H - 34, "DUAL FIGHTER!", "#FDE047");
+          } else if (b.kind === "rapid") {
+            mgRapidT = 7;
+            pop(b.x, STAGE_H - 34, "RAPID FIRE!", "#4ADE80");
+          } else {
+            lives = Math.min(3, lives + 1);
+            pop(b.x, STAGE_H - 34, "+1 ♥", "#F43F5E");
+          }
+          updateHud();
+          continue;
+        }
+        if (b.y > STAGE_H + 14) mgBuffs.splice(i, 1);
+      }
+
+      if (mgEnemies.length === 0) {
+        mgWave++;
+        score += challenge ? 1000 : 200;
+        countdown = 2.6;
+        spawnGalagaWave();
+        updateHud();
+      }
+    }
+
+    // Draw Boss Tractor Beams
+    for (const en of mgEnemies) {
+      if (en.state === "beam" && en.beamT >= 0.7 && en.beamT < 3.0) {
+        const pulse = (Math.sin(t * 14) + 1) * 0.5;
+        const g = ctx.createLinearGradient(en.x, en.y + 8, en.x, STAGE_H - 6);
+        g.addColorStop(0, "rgba(56, 189, 248, 0.55)");
+        g.addColorStop(1, "rgba(56, 189, 248, 0.12)");
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(en.x - 5, en.y + 8);
+        ctx.lineTo(en.x - 26, STAGE_H - 6);
+        ctx.lineTo(en.x + 26, STAGE_H - 6);
+        ctx.lineTo(en.x + 5, en.y + 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = `rgba(186, 230, 253, ${0.4 + pulse * 0.4})`;
+        ctx.lineWidth = 1.5;
+        for (let r = 0; r < 5; r++) {
+          const y = en.y + 18 + r * 14 + ((t * 45) % 14);
+          if (y < STAGE_H - 8) {
+            const hw = 6 + ((y - en.y) / 80) * 18;
+            ctx.beginPath();
+            ctx.moveTo(en.x - hw, y);
+            ctx.lineTo(en.x + hw, y);
+            ctx.stroke();
+          }
+        }
+      }
+    }
+
+    // Explosion shockwave rings
+    for (let i = mgWaves.length - 1; i >= 0; i--) {
+      const wv = mgWaves[i];
+      wv.age += dt;
+      if (wv.age >= 0.45) { mgWaves.splice(i, 1); continue; }
+      const p = wv.age / 0.45;
+      ctx.save();
+      ctx.strokeStyle = wv.col;
+      ctx.lineWidth = 2 * (1 - p);
+      ctx.globalAlpha = 1 - p;
+      ctx.beginPath();
+      ctx.arc(wv.x, wv.y, 6 + p * 26, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const en of mgEnemies) drawGalagaEnemy(ctx, en, t);
+
+    ctx.shadowColor = "#38BDF8";
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = "#BAE6FD";
+    for (const l of mgLasers) {
+      ctx.beginPath();
+      ctx.roundRect(l.x - 1.4, l.y - 5, 2.8, 10, 1.4);
+      ctx.fill();
+    }
+    ctx.shadowColor = "#F97316";
+    ctx.fillStyle = "#FB923C";
+    for (const b of mgELasers) {
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+
+    for (const b of mgBuffs) {
+      drawGalagaBuff(ctx, b, t);
+    }
+
+    playerBot.lookX = Math.max(-1, Math.min(1, (mgTargetX - mgShipX) * 0.08));
+    playerBot.lookY = -0.3;
+    playerBot.update(dt);
+    const tilt = Math.max(-0.2, Math.min(0.2, (mgShipX - mgPrevX) * 0.028));
+    if (dualActive) {
+      drawGalagaShip(ctx, mgShipX - 13, STAGE_H - 20, tilt, t);
+      drawGalagaShip(ctx, mgShipX + 13, STAGE_H - 20, tilt, t);
+    } else {
+      drawGalagaShip(ctx, mgShipX, STAGE_H - 20, tilt, t);
+    }
+  }
+
   return {
     el: root,
     sync() {
@@ -2244,7 +2923,8 @@ export function buildGames(actions: ViewActions): ViewHost {
       const t = nowMs / 1000;
       if (activeGame === "starcatch") tickStarCatcher(dt, t, ctx);
       else if (activeGame === "fruitslasher") tickFruitSlasher(dt, ctx);
-      else tickBrickBreaker(dt, t, ctx);
+      else if (activeGame === "brickbreaker") tickBrickBreaker(dt, t, ctx);
+      else tickMomoGalaga(dt, t, ctx);
 
       for (let i = parts.length - 1; i >= 0; i--) {
         const p = parts[i];
@@ -2293,12 +2973,16 @@ export function buildGames(actions: ViewActions): ViewHost {
           ctx.font = "800 17px system-ui";
           ctx.fillStyle = "#F8FAFC";
           ctx.fillText(`LEVEL ${bbLevel + 1} · ${BRICK_LEVELS[bbLevel].name.toUpperCase()}`, 0, -24);
+        } else if (activeGame === "momogalaga") {
+          ctx.font = "800 17px system-ui";
+          ctx.fillStyle = isGalagaChallenging(mgWave) ? "#FDE047" : "#BAE6FD";
+          ctx.fillText(isGalagaChallenging(mgWave) ? "CHALLENGING STAGE" : `STAGE ${mgWave}`, 0, -24);
         }
         ctx.font = "800 36px system-ui";
         ctx.fillStyle = "#F8FAFC";
         ctx.fillText(String(n), 0, 6);
         ctx.shadowBlur = 0;
-        if (activeGame !== "brickbreaker") {
+        if (activeGame !== "brickbreaker" && activeGame !== "momogalaga") {
           ctx.font = "600 11px system-ui";
           ctx.fillStyle = "#E2E8F0";
           ctx.fillText(activeGame === "fruitslasher" ? "Swipe to slice!" : "Get ready!", 0, 32);
@@ -2306,7 +2990,7 @@ export function buildGames(actions: ViewActions): ViewHost {
         ctx.restore();
       }
 
-      return !gameOver || victory || parts.length > 0 || pops.length > 0 || ripples.length > 0 || fsHalves.length > 0 || fsSplatters.length > 0 || fsTrail.length > 0 || bbShards.length > 0;
+      return !gameOver || victory || parts.length > 0 || pops.length > 0 || ripples.length > 0 || fsHalves.length > 0 || fsSplatters.length > 0 || fsTrail.length > 0 || bbShards.length > 0 || mgWaves.length > 0;
     },
   };
 }
