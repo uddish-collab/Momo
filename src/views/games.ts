@@ -1,32 +1,98 @@
-// Games view — Games picker + Star Catcher (Moonlit Mirror Lake & real BotEngine Momos).
+// Games view — Games picker + Star Catcher (Game 1) + Fruit Slasher (Game 2).
 
-import { clear, h } from "./dom";
+import { clear, h, svg } from "./dom";
+import { ICONS } from "./icons";
 import type { ViewActions, ViewHost } from "./views";
 import { State } from "../core/state";
 import { BotEngine, hexToRGB } from "../momo/engine";
 
-const BEST_KEY = "momo.games.starcatch.best.v1";
+type GameId = "starcatch" | "fruitslasher";
+
+const BEST_STORAGE_KEY = "momo.games.best.v1";
+const LEGACY_STAR_KEY = "momo.games.starcatch.best.v1";
 const STAGE_W = 596;
 const STAGE_H = 168;
 const WATER_Y = STAGE_H - 32;
 const BOT_BOX = 52;
 
-function loadBest(): number {
+type BestScores = Partial<Record<GameId, number>>;
+
+function loadAllBest(): BestScores {
   try {
-    const n = Number(localStorage.getItem(BEST_KEY));
-    return Number.isFinite(n) && n > 0 ? n : 0;
+    const raw = localStorage.getItem(BEST_STORAGE_KEY);
+    const parsed: BestScores = raw ? (JSON.parse(raw) as BestScores) : {};
+    if (parsed.starcatch == null) {
+      const legacy = Number(localStorage.getItem(LEGACY_STAR_KEY));
+      if (Number.isFinite(legacy) && legacy > 0) parsed.starcatch = legacy;
+    }
+    return parsed;
   } catch {
-    return 0;
+    return {};
   }
 }
 
-function saveBest(v: number) {
+function saveBest(id: GameId, score: number) {
   try {
-    localStorage.setItem(BEST_KEY, String(v));
+    const all = loadAllBest();
+    all[id] = score;
+    localStorage.setItem(BEST_STORAGE_KEY, JSON.stringify(all));
   } catch {
     // ignore storage errors
   }
 }
+
+// ── Realistic 3D SVG Hearts ──────────────────────────────────────────────────
+
+function renderHearts(container: HTMLElement, lives: number, total = 3) {
+  clear(container);
+  const NS = "http://www.w3.org/2000/svg";
+  for (let i = 0; i < total; i++) {
+    const lost = i >= lives;
+    const s = document.createElementNS(NS, "svg");
+    s.setAttribute("viewBox", "0 0 24 24");
+    s.setAttribute("class", lost ? "games-heart lost" : "games-heart");
+
+    const defs = document.createElementNS(NS, "defs");
+    const grad = document.createElementNS(NS, "radialGradient");
+    const gid = `momo-hg-${i}`;
+    grad.setAttribute("id", gid);
+    grad.setAttribute("cx", "35%");
+    grad.setAttribute("cy", "30%");
+    grad.setAttribute("r", "70%");
+
+    for (const [offset, color] of [
+      ["0%", "#FF9AA2"],
+      ["42%", "#F43F5E"],
+      ["100%", "#9F1239"],
+    ] as const) {
+      const stop = document.createElementNS(NS, "stop");
+      stop.setAttribute("offset", offset);
+      stop.setAttribute("stop-color", color);
+      grad.append(stop);
+    }
+    defs.append(grad);
+
+    const path = document.createElementNS(NS, "path");
+    path.setAttribute("fill", `url(#${gid})`);
+    path.setAttribute(
+      "d",
+      "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z",
+    );
+
+    const shine = document.createElementNS(NS, "ellipse");
+    shine.setAttribute("cx", "8.2");
+    shine.setAttribute("cy", "7.3");
+    shine.setAttribute("rx", "2.1");
+    shine.setAttribute("ry", "1.1");
+    shine.setAttribute("transform", "rotate(-30 8.2 7.3)");
+    shine.setAttribute("fill", "rgba(255,255,255,0.55)");
+
+    s.append(defs, path, shine);
+    container.append(s);
+  }
+}
+
+// ── Shared & Star Catcher types ──────────────────────────────────────────────
 
 interface FallingItem {
   kind: "star" | "shoot" | "heart" | "fiery";
@@ -85,12 +151,68 @@ const NEAR_PEAKS: ReadonlyArray<readonly [number, number]> = [
   [415, 6], [490, 12], [550, 7], [596, 5],
 ];
 
-export function buildGames(actions: ViewActions): ViewHost {
-  let bestScore = loadBest();
-  let lastTickMs = 0;
-  let inGame = false;
+// ── Fruit Slasher types ──────────────────────────────────────────────────────
 
-  // Real BotEngine instances: player Momo + angry fiery Momo hazard
+type SlashFruitKind =
+  | "watermelon" | "apple" | "orange" | "strawberry" | "kiwi" | "banana"
+  | "freeze" | "frenzy" | "double" | "minimomo";
+
+const NORMAL_FRUITS = ["watermelon", "apple", "orange", "strawberry", "kiwi", "banana"] as const;
+const POWER_BANANAS = ["freeze", "frenzy", "double"] as const;
+const BABY_MOMO_HEX = ["#e08438", "#ebd4b0", "#6ba3d6", "#a78bd6", "#e07b8a", "#7ec49e", "#ebb47a"];
+
+const JUICE_COLORS: Record<Exclude<SlashFruitKind, "minimomo">, string> = {
+  watermelon: "#F87171",
+  apple: "#FDE68A",
+  orange: "#FB923C",
+  strawberry: "#FB7185",
+  kiwi: "#A3E635",
+  banana: "#FEF08A",
+  freeze: "#7DD3FC",
+  frenzy: "#FB923C",
+  double: "#FDE047",
+};
+
+interface LaunchedFruit {
+  kind: SlashFruitKind;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  rot: number;
+  vr: number;
+  momoIdx: number;
+  fromFrenzy: boolean;
+}
+
+interface SlicedHalf {
+  kind: Exclude<SlashFruitKind, "minimomo">;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  r: number;
+  side: -1 | 1;
+  rot: number;
+}
+
+interface JuiceSplatter {
+  x: number;
+  y: number;
+  r: number;
+  color: string;
+  life: number;
+  max: number;
+  blobs: Array<{ dx: number; dy: number; r: number }>;
+}
+
+export function buildGames(actions: ViewActions): ViewHost {
+  let bestScores = loadAllBest();
+  let lastTickMs = 0;
+  let activeGame: GameId | null = null;
+
+  // Real BotEngine instances
   const playerBot = new BotEngine();
   playerBot.isMini = true;
   playerBot.bodyColor = hexToRGB("#F5F6F8");
@@ -104,20 +226,25 @@ export function buildGames(actions: ViewActions): ViewHost {
   fieryBot.eyeOverride = "angry";
   fieryBot.eyeOverrideUntil = Number.POSITIVE_INFINITY;
 
+  // Authentic Hearth Baby Momo BotEngine instances (replaces bombs in Fruit Slasher)
+  const babyBots = BABY_MOMO_HEX.map((hex) => {
+    const bot = new BotEngine();
+    bot.isMini = true;
+    bot.bodyColor = hexToRGB(hex);
+    bot.setState("idle", true);
+    return bot;
+  });
+
   // Picker DOM
   const pickerEl = h("div", { class: "games-picker" });
   function renderPicker() {
     clear(pickerEl);
-    const bestText = bestScore > 0 ? `Best: ${bestScore}` : "Ready";
+    const starBest = bestScores.starcatch ?? 0;
+    const slashBest = bestScores.fruitslasher ?? 0;
+
     const starCard = h(
       "button",
-      {
-        class: "games-pick-card",
-        onclick: () => {
-          actions.blip();
-          enterGame();
-        },
-      },
+      { class: "games-pick-card", onclick: () => { actions.blip(); enterGame("starcatch"); } },
       h("div", {
         class: "games-pick-icon",
         style: "color:#F5A524;background:rgba(245,165,36,0.14);border-color:rgba(245,165,36,0.35)",
@@ -130,26 +257,49 @@ export function buildGames(actions: ViewActions): ViewHost {
           "div",
           { class: "games-pick-head" },
           h("span", { class: "games-pick-title", text: "Star Catcher" }),
-          h("span", { class: "games-card-best", text: bestText }),
+          h("span", { class: "games-card-best", text: starBest > 0 ? `Best: ${starBest}` : "Ready" }),
         ),
         h("div", { class: "games-pick-desc", text: "Catch stars (+5) & shooting stars (+15), dodge fiery Momos" }),
       ),
     );
-    pickerEl.append(starCard);
+
+    const slashCard = h(
+      "button",
+      { class: "games-pick-card", onclick: () => { actions.blip(); enterGame("fruitslasher"); } },
+      h("div", {
+        class: "games-pick-icon",
+        style: "color:#F43F5E;background:rgba(244,63,94,0.14);border-color:rgba(244,63,94,0.35)",
+        text: "🍉",
+      }),
+      h(
+        "div",
+        { class: "games-pick-info" },
+        h(
+          "div",
+          { class: "games-pick-head" },
+          h("span", { class: "games-pick-title", text: "Fruit Slasher" }),
+          h("span", { class: "games-card-best", text: slashBest > 0 ? `Best: ${slashBest}` : "Ready" }),
+        ),
+        h("div", { class: "games-pick-desc", text: "Swipe to slice fruits, combos & power bananas — spare Baby Momos" }),
+      ),
+    );
+
+    pickerEl.append(starCard, slashCard);
   }
   renderPicker();
 
-  // Topbar + stage DOM
-  const backBtn = h("button", { class: "games-btn", text: "← Games" });
-  const titleEl = h("span", { class: "games-stage-title", text: "★ Star Catcher" });
-  const streakBadge = h("span", {
-    class: "games-pill",
-    style: "display:none;color:#7DD3FC;background:rgba(56,189,248,0.16)",
-  });
-  const scoreBadge = h("span", { class: "games-pill", text: "Score: 0" });
-  const bestBadge = h("span", { class: "games-pill dim", text: bestScore > 0 ? `Best: ${bestScore}` : "Best: —" });
-  const livesBadge = h("span", { class: "games-pill", style: "color:#F472B6", text: "♥♥♥" });
-  const restartBtn = h("button", { class: "games-btn", text: "Restart" });
+  // Minimal island-matching Topbar + Stage DOM
+  const backBtn = h("button", { class: "games-icon-btn", title: "All Games" }, svg(ICONS.chevronLeft, 13, { stroke: 2 }));
+  const titleEl = h("span", { class: "games-stage-title" });
+  const fxFreezeBadge = h("span", { class: "games-fx-pill", style: "display:none;color:#BAE6FD;background:rgba(56,189,248,0.2)", text: "❄ FREEZE" });
+  const fxFrenzyBadge = h("span", { class: "games-fx-pill", style: "display:none;color:#FED7AA;background:rgba(249,115,22,0.22)", text: "🔥 FRENZY" });
+  const fxDoubleBadge = h("span", { class: "games-fx-pill", style: "display:none;color:#FDE047;background:rgba(234,179,8,0.2)", text: "2× SCORE" });
+  const streakBadge = h("span", { class: "games-fx-pill", style: "display:none;color:#7DD3FC;background:rgba(56,189,248,0.16)" });
+
+  const scoreEl = h("span", { class: "games-score", text: "0" });
+  const bestEl = h("span", { class: "games-best", text: "Best 0" });
+  const heartsEl = h("div", { class: "games-hearts" });
+  const restartBtn = h("button", { class: "games-icon-btn", title: "Restart" }, svg(ICONS.arrowClockwise, 13, { stroke: 2 }));
 
   const topBar = h(
     "div",
@@ -157,10 +307,13 @@ export function buildGames(actions: ViewActions): ViewHost {
     backBtn,
     titleEl,
     streakBadge,
+    fxFreezeBadge,
+    fxFrenzyBadge,
+    fxDoubleBadge,
     h("div", { class: "grow" }),
-    scoreBadge,
-    bestBadge,
-    livesBadge,
+    scoreEl,
+    bestEl,
+    heartsEl,
     restartBtn,
   );
 
@@ -176,7 +329,7 @@ export function buildGames(actions: ViewActions): ViewHost {
   const stageEl = h("div", { class: "games-stage", style: "display:none" }, topBar, stageWrap);
   const root = h("div", { class: "view games" }, h("div", { class: "card games-card" }, pickerEl, stageEl));
 
-  // Scenic sky data
+  // Scenic sky data for Star Catcher
   const bgStars = Array.from({ length: 85 }, (_, i) => ({
     x: Math.random() * STAGE_W,
     y: Math.random() * (WATER_Y - 14),
@@ -186,91 +339,144 @@ export function buildGames(actions: ViewActions): ViewHost {
     sparkle: i % 15 === 0,
     tint: i % 5 === 0 ? "#FDE68A" : i % 4 === 0 ? "#C4B5FD" : "#E0F2FE",
   }));
-
   const clouds: Array<{ x: number; y: number; vx: number; alpha: number; lobes: CloudLobe[] }> = [
     { x: 110, y: 62, vx: 2.8, alpha: 0.78, lobes: [{ dx: -26, dy: 4, r: 14, rim: 0.8 }, { dx: -8, dy: -2, r: 18, rim: 1 }, { dx: 14, dy: 0, r: 16, rim: 0.9 }, { dx: 30, dy: 5, r: 12, rim: 0.7 }] },
     { x: 330, y: 48, vx: 2.1, alpha: 0.72, lobes: [{ dx: -28, dy: 5, r: 13, rim: 0.7 }, { dx: -6, dy: -3, r: 19, rim: 1 }, { dx: 16, dy: -1, r: 15, rim: 0.9 }, { dx: 32, dy: 5, r: 11, rim: 0.6 }] },
     { x: 525, y: 70, vx: 2.5, alpha: 0.68, lobes: [{ dx: -20, dy: 4, r: 12, rim: 0.8 }, { dx: 0, dy: -2, r: 16, rim: 1 }, { dx: 18, dy: 4, r: 12, rim: 0.8 }] },
   ];
 
-  // Game state
+  // Shared game state
+  let score = 0;
+  let lives = 3;
+  let lastHearts = -1;
+  let gameOver = false;
+  let countdown = 3.0;
+  let parts: Particle[] = [];
+  let pops: Popup[] = [];
+  const keys = new Set<string>();
+
+  // Star Catcher state
   let momoX = STAGE_W / 2;
   let targetX = STAGE_W / 2;
   let prevX = STAGE_W / 2;
-  let score = 0;
   let hasScored = false;
-  let lives = 3;
   let streak = 0;
-  let gameOver = false;
-  let countdown = 3.0;
   let spawnT = 0.25;
   let shootT = 3.0;
   let items: FallingItem[] = [];
-  let parts: Particle[] = [];
-  let pops: Popup[] = [];
   let ripples: WaterRipple[] = [];
-  const keys = new Set<string>();
+
+  // Fruit Slasher state
+  let fsWaveT = 0.35;
+  let fsFruits: LaunchedFruit[] = [];
+  let fsHalves: SlicedHalf[] = [];
+  let fsSplatters: JuiceSplatter[] = [];
+  let fsTrail: Array<{ x: number; y: number; life: number }> = [];
+  let fsCombo = 0;
+  let fsComboT = 0;
+  let fsBlitz = 0;
+  let fsBlitzT = 0;
+  let fsFreezeT = 0;
+  let fsFrenzyT = 0;
+  let fsFrenzySpawnT = 0;
+  let fsDoubleT = 0;
+  let fsFlash = 0;
 
   function updateHud() {
-    scoreBadge.textContent = `Score: ${score}`;
-    bestBadge.textContent = bestScore > 0 ? `Best: ${bestScore}` : "Best: —";
-    livesBadge.textContent = "♥".repeat(lives) + "♡".repeat(Math.max(0, 3 - lives));
-    if (streak >= 3) {
-      streakBadge.style.display = "inline-block";
-      streakBadge.textContent = `★ ${streak}x`;
+    if (!activeGame) return;
+    const best = bestScores[activeGame] ?? 0;
+    scoreEl.textContent = String(score);
+    bestEl.textContent = best > 0 ? `Best ${best}` : "Best —";
+    if (lives !== lastHearts) {
+      lastHearts = lives;
+      renderHearts(heartsEl, lives, 3);
+    }
+    if (activeGame === "starcatch") {
+      streakBadge.style.display = streak >= 3 ? "inline-block" : "none";
+      if (streak >= 3) streakBadge.textContent = `★ ${streak}x`;
+      fxFreezeBadge.style.display = "none";
+      fxFrenzyBadge.style.display = "none";
+      fxDoubleBadge.style.display = "none";
     } else {
       streakBadge.style.display = "none";
+      fxFreezeBadge.style.display = fsFreezeT > 0 ? "inline-block" : "none";
+      fxFrenzyBadge.style.display = fsFrenzyT > 0 ? "inline-block" : "none";
+      fxDoubleBadge.style.display = fsDoubleT > 0 ? "inline-block" : "none";
     }
   }
 
   function resetGame() {
     score = 0;
-    hasScored = false;
     lives = 3;
-    streak = 0;
+    lastHearts = -1;
     gameOver = false;
     countdown = 3.0;
-    spawnT = 0.25;
-    shootT = 3.0;
-    items = [];
     parts = [];
     pops = [];
-    ripples = [];
-    momoX = STAGE_W / 2;
-    targetX = STAGE_W / 2;
-    prevX = STAGE_W / 2;
-    playerBot.setState("idle", true);
     overlayEl.style.display = "none";
     State.lastActivity = performance.now();
+
+    if (activeGame === "starcatch") {
+      hasScored = false;
+      streak = 0;
+      spawnT = 0.25;
+      shootT = 3.0;
+      items = [];
+      ripples = [];
+      momoX = STAGE_W / 2;
+      targetX = STAGE_W / 2;
+      prevX = STAGE_W / 2;
+      playerBot.setState("idle", true);
+      canvas.style.cursor = "default";
+    } else if (activeGame === "fruitslasher") {
+      fsWaveT = 0.35;
+      fsFruits = [];
+      fsHalves = [];
+      fsSplatters = [];
+      fsTrail = [];
+      fsCombo = 0;
+      fsComboT = 0;
+      fsBlitz = 0;
+      fsBlitzT = 0;
+      fsFreezeT = 0;
+      fsFrenzyT = 0;
+      fsFrenzySpawnT = 0;
+      fsDoubleT = 0;
+      fsFlash = 0;
+      canvas.style.cursor = "crosshair";
+    }
     updateHud();
     State.notify();
   }
 
-  function enterGame() {
-    inGame = true;
+  function enterGame(id: GameId) {
+    activeGame = id;
+    titleEl.textContent = id === "starcatch" ? "Star Catcher" : "Fruit Slasher";
     pickerEl.style.display = "none";
     stageEl.style.display = "flex";
     resetGame();
   }
 
   function exitToPicker() {
-    inGame = false;
+    activeGame = null;
     gameOver = false;
     overlayEl.style.display = "none";
     stageEl.style.display = "none";
     pickerEl.style.display = "grid";
+    bestScores = loadAllBest();
     renderPicker();
     State.notify();
   }
 
   function endGame(reason: string) {
-    if (gameOver) return;
+    if (gameOver || !activeGame) return;
     gameOver = true;
-    playerBot.setState("dizzy", true);
-    const isNewBest = score > bestScore;
+    if (activeGame === "starcatch") playerBot.setState("dizzy", true);
+    const prevBest = bestScores[activeGame] ?? 0;
+    const isNewBest = score > prevBest;
     if (isNewBest) {
-      bestScore = score;
-      saveBest(bestScore);
+      bestScores[activeGame] = score;
+      saveBest(activeGame, score);
     }
     updateHud();
     overlayTitle.textContent = isNewBest && score > 0 ? "New Best!" : "Game Over";
@@ -299,6 +505,8 @@ export function buildGames(actions: ViewActions): ViewHost {
       color,
     });
   }
+
+  // ── Star Catcher drawing helpers ───────────────────────────────────────────
 
   function traceRidge(ctx: CanvasRenderingContext2D, pts: ReadonlyArray<readonly [number, number]>, baseY: number, scaleY = 1) {
     ctx.beginPath();
@@ -406,23 +614,420 @@ export function buildGames(actions: ViewActions): ViewHost {
     ctx.restore();
   }
 
-  // Controls: Mouse hover + Left/Right Arrow keys only
+  // ── Fruit Slasher helpers ──────────────────────────────────────────────────
+
+  function spawnFruitWave() {
+    const n = 1 + Math.floor(Math.random() * 3) + (score > 30 ? 1 : 0);
+    for (let i = 0; i < n; i++) {
+      const roll = Math.random();
+      const kind: SlashFruitKind =
+        roll < 0.18
+          ? "minimomo"
+          : roll < 0.24
+            ? POWER_BANANAS[Math.floor(Math.random() * POWER_BANANAS.length)]
+            : NORMAL_FRUITS[Math.floor(Math.random() * NORMAL_FRUITS.length)];
+      const x = 64 + Math.random() * (STAGE_W - 128);
+      fsFruits.push({
+        kind,
+        x,
+        y: STAGE_H + 18,
+        vx: (STAGE_W / 2 - x) * (0.28 + Math.random() * 0.35) + (Math.random() - 0.5) * 44,
+        vy: -(225 + Math.random() * 55),
+        r: kind === "watermelon" ? 16 : kind === "minimomo" ? 14 : 13,
+        rot: Math.random() * Math.PI * 2,
+        vr: (Math.random() - 0.5) * 4.5,
+        momoIdx: Math.floor(Math.random() * babyBots.length),
+        fromFrenzy: false,
+      });
+    }
+  }
+
+  function spawnFrenzyFruit() {
+    const fromLeft = Math.random() < 0.5;
+    const kind = NORMAL_FRUITS[Math.floor(Math.random() * NORMAL_FRUITS.length)];
+    fsFruits.push({
+      kind,
+      x: fromLeft ? -10 : STAGE_W + 10,
+      y: STAGE_H - 20 - Math.random() * 50,
+      vx: (fromLeft ? 1 : -1) * (170 + Math.random() * 90),
+      vy: -(165 + Math.random() * 55),
+      r: kind === "watermelon" ? 16 : 13,
+      rot: Math.random() * Math.PI * 2,
+      vr: (Math.random() - 0.5) * 5,
+      momoIdx: 0,
+      fromFrenzy: true,
+    });
+  }
+
+  let walnutCache: HTMLCanvasElement | null = null;
+  function getWalnutBackdrop(): HTMLCanvasElement {
+    if (walnutCache) return walnutCache;
+    const c = document.createElement("canvas");
+    c.width = STAGE_W * 2;
+    c.height = STAGE_H * 2;
+    const gctx = c.getContext("2d");
+    if (!gctx) return c;
+    gctx.scale(2, 2);
+
+    const plankH = STAGE_H / 4;
+    const tones = [
+      ["#2E1D13", "#24160E"],
+      ["#281910", "#1E120B"],
+      ["#321F15", "#26170F"],
+      ["#26170F", "#1B100A"],
+    ];
+
+    // Deterministic PRNG for realistic wood fibers
+    let seed = 4219;
+    const rnd = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    for (let p = 0; p < 4; p++) {
+      const py = p * plankH;
+      const [cTop, cBot] = tones[p];
+      const pg = gctx.createLinearGradient(0, py, 0, py + plankH);
+      pg.addColorStop(0, cTop);
+      pg.addColorStop(0.55, cTop);
+      pg.addColorStop(1, cBot);
+      gctx.fillStyle = pg;
+      gctx.fillRect(0, py, STAGE_W, plankH);
+
+      gctx.save();
+      gctx.beginPath();
+      gctx.rect(0, py, STAGE_W, plankH);
+      gctx.clip();
+
+      // Dense fine walnut grain fibers
+      for (let i = 0; i < 42; i++) {
+        const baseY = py + rnd() * plankH;
+        const amp = 1.2 + rnd() * 3.5;
+        const freq = 0.008 + rnd() * 0.014;
+        const phase = rnd() * 6.28;
+        const dark = rnd() > 0.35;
+        gctx.strokeStyle = dark
+          ? `rgba(14, 7, 3, ${0.14 + rnd() * 0.16})`
+          : `rgba(82, 52, 34, ${0.12 + rnd() * 0.14})`;
+        gctx.lineWidth = 0.5 + rnd() * 1.1;
+        gctx.beginPath();
+        for (let x = 0; x <= STAGE_W; x += 12) {
+          const y = baseY + Math.sin(x * freq + phase) * amp;
+          if (x === 0) gctx.moveTo(x, y);
+          else gctx.lineTo(x, y);
+        }
+        gctx.stroke();
+      }
+
+      // Subtle cathedral wood knot
+      const kx = 110 + ((p * 173) % (STAGE_W - 220));
+      const ky = py + plankH * (0.35 + rnd() * 0.3);
+      for (let r = 1; r <= 4; r++) {
+        gctx.strokeStyle = `rgba(15, 7, 3, ${0.22 - r * 0.035})`;
+        gctx.lineWidth = 0.9;
+        gctx.beginPath();
+        gctx.ellipse(kx, ky, r * 14, r * 2.8, (rnd() - 0.5) * 0.08, 0, Math.PI * 2);
+        gctx.stroke();
+      }
+
+      // Micro-pores
+      gctx.fillStyle = "rgba(10, 4, 2, 0.22)";
+      for (let i = 0; i < 55; i++) {
+        gctx.fillRect(rnd() * STAGE_W, py + rnd() * plankH, 2 + rnd() * 5, 0.6);
+      }
+      gctx.restore();
+
+      // 3D beveled plank groove + staggered vertical joint
+      if (p > 0) {
+        gctx.fillStyle = "rgba(8, 3, 1, 0.72)";
+        gctx.fillRect(0, py - 0.8, STAGE_W, 1.6);
+        gctx.fillStyle = "rgba(255, 210, 170, 0.065)";
+        gctx.fillRect(0, py + 0.8, STAGE_W, 1);
+      }
+      const vx = ((p * 197 + 130) % (STAGE_W - 100)) + 50;
+      gctx.fillStyle = "rgba(8, 3, 1, 0.55)";
+      gctx.fillRect(vx, py, 1.2, plankH);
+      gctx.fillStyle = "rgba(255, 210, 170, 0.04)";
+      gctx.fillRect(vx + 1.2, py, 0.8, plankH);
+    }
+
+    // Warm overhead satin spotlight & edge vignette
+    const vig = gctx.createRadialGradient(STAGE_W * 0.5, STAGE_H * 0.45, 28, STAGE_W * 0.5, STAGE_H * 0.5, STAGE_W * 0.66);
+    vig.addColorStop(0, "rgba(255, 224, 185, 0.07)");
+    vig.addColorStop(0.55, "rgba(0, 0, 0, 0.08)");
+    vig.addColorStop(1, "rgba(4, 2, 1, 0.52)");
+    gctx.fillStyle = vig;
+    gctx.fillRect(0, 0, STAGE_W, STAGE_H);
+
+    walnutCache = c;
+    return c;
+  }
+
+  function drawDojoWood(ctx: CanvasRenderingContext2D) {
+    ctx.drawImage(getWalnutBackdrop(), 0, 0, STAGE_W, STAGE_H);
+  }
+
+  function drawRealFruit(ctx: CanvasRenderingContext2D, f: LaunchedFruit) {
+    ctx.save();
+    ctx.translate(f.x, f.y);
+    ctx.rotate(f.rot);
+    const r = f.r;
+
+    if (f.kind === "freeze" || f.kind === "frenzy" || f.kind === "double") {
+      ctx.shadowColor = f.kind === "freeze" ? "#38BDF8" : f.kind === "frenzy" ? "#FB923C" : "#FDE047";
+      ctx.shadowBlur = 12;
+      ctx.strokeStyle = f.kind === "freeze" ? "#7DD3FC" : f.kind === "frenzy" ? "#FB923C" : "#FDE047";
+      ctx.lineWidth = 7;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(0, 6, r * 1.08, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+      ctx.strokeStyle = "#FFFFFF";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 5, r * 1.08, Math.PI * 1.25, Math.PI * 1.75);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    if (f.kind === "watermelon") {
+      const g = ctx.createRadialGradient(-4, -5, 2, 0, 0, r);
+      g.addColorStop(0, "#4ADE80");
+      g.addColorStop(0.55, "#15803D");
+      g.addColorStop(1, "#052E16");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.12, r * 0.92, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#064E3B";
+      ctx.lineWidth = 2.2;
+      for (const sx of [-7, 0, 7]) {
+        ctx.beginPath();
+        ctx.moveTo(sx, -r * 0.85);
+        ctx.quadraticCurveTo(sx + 3, 0, sx, r * 0.85);
+        ctx.stroke();
+      }
+    } else if (f.kind === "apple") {
+      const g = ctx.createRadialGradient(-4, -4, 2, 0, 0, r);
+      g.addColorStop(0, "#FB7185");
+      g.addColorStop(0.5, "#DC2626");
+      g.addColorStop(1, "#7F1D1D");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.65);
+      ctx.bezierCurveTo(r * 0.7, -r * 1.1, r * 1.15, -r * 0.1, r * 0.55, r * 0.85);
+      ctx.quadraticCurveTo(0, r * 1.05, -r * 0.55, r * 0.85);
+      ctx.bezierCurveTo(-r * 1.15, -r * 0.1, -r * 0.7, -r * 1.1, 0, -r * 0.65);
+      ctx.fill();
+      ctx.strokeStyle = "#78350F";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.65);
+      ctx.lineTo(2, -r * 1.05);
+      ctx.stroke();
+      ctx.fillStyle = "#4ADE80";
+      ctx.beginPath();
+      ctx.ellipse(5, -r * 0.9, 4.5, 2.2, -0.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (f.kind === "orange") {
+      const g = ctx.createRadialGradient(-4, -4, 2, 0, 0, r);
+      g.addColorStop(0, "#FDBA74");
+      g.addColorStop(0.5, "#F97316");
+      g.addColorStop(1, "#9A3412");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#22C55E";
+      ctx.beginPath();
+      ctx.ellipse(3, -r * 0.88, 4, 2, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (f.kind === "strawberry") {
+      const g = ctx.createRadialGradient(-3, -3, 1, 0, 0, r);
+      g.addColorStop(0, "#FB7185");
+      g.addColorStop(0.6, "#E11D48");
+      g.addColorStop(1, "#881337");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(0, r * 1.05);
+      ctx.quadraticCurveTo(-r * 1.05, 0, -r * 0.72, -r * 0.65);
+      ctx.quadraticCurveTo(0, -r * 0.88, r * 0.72, -r * 0.65);
+      ctx.quadraticCurveTo(r * 1.05, 0, 0, r * 1.05);
+      ctx.fill();
+      ctx.fillStyle = "#FEF08A";
+      for (const [sx, sy] of [[-4, -2], [3, -3], [0, 2], [-3, 4], [3, 4]]) {
+        ctx.beginPath();
+        ctx.arc(sx, sy, 0.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = "#22C55E";
+      ctx.beginPath();
+      ctx.ellipse(0, -r * 0.72, 6.5, 2.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (f.kind === "kiwi") {
+      const g = ctx.createRadialGradient(-3, -3, 2, 0, 0, r);
+      g.addColorStop(0, "#A16207");
+      g.addColorStop(0.6, "#78350F");
+      g.addColorStop(1, "#451A03");
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.05, r * 0.84, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = "#FACC15";
+      ctx.lineWidth = 6.5;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.arc(0, 6, r * 1.05, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+      ctx.strokeStyle = "#FEF08A";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 5, r * 1.05, Math.PI * 1.25, Math.PI * 1.75);
+      ctx.stroke();
+    }
+
+    if (f.kind !== "banana") {
+      ctx.fillStyle = "rgba(255,255,255,0.28)";
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.32, -r * 0.32, r * 0.24, r * 0.13, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawSlicedHalf(ctx: CanvasRenderingContext2D, hHalf: SlicedHalf) {
+    ctx.save();
+    ctx.translate(hHalf.x, hHalf.y);
+    ctx.rotate(hHalf.rot);
+    const a1 = hHalf.side < 0 ? Math.PI / 2 : -Math.PI / 2;
+    const a2 = hHalf.side < 0 ? Math.PI * 1.5 : Math.PI / 2;
+    const rindCol =
+      hHalf.kind === "watermelon" ? "#15803D"
+        : hHalf.kind === "apple" ? "#DC2626"
+          : hHalf.kind === "orange" ? "#EA580C"
+            : hHalf.kind === "strawberry" ? "#E11D48"
+              : hHalf.kind === "kiwi" ? "#78350F"
+                : "#EAB308";
+    const fleshCol =
+      hHalf.kind === "watermelon" ? "#EF4444"
+        : hHalf.kind === "apple" ? "#FEF3C7"
+          : hHalf.kind === "orange" ? "#FB923C"
+            : hHalf.kind === "strawberry" ? "#FDA4AF"
+              : hHalf.kind === "kiwi" ? "#84CC16"
+                : "#FEF08A";
+
+    ctx.fillStyle = rindCol;
+    ctx.beginPath();
+    ctx.arc(0, 0, hHalf.r, a1, a2);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = fleshCol;
+    ctx.beginPath();
+    ctx.arc(0, 0, hHalf.r * 0.8, a1, a2);
+    ctx.closePath();
+    ctx.fill();
+
+    if (hHalf.kind === "watermelon" || hHalf.kind === "kiwi") {
+      ctx.fillStyle = "#18181B";
+      for (const dy of [-4, 0, 4]) {
+        ctx.beginPath();
+        ctx.arc(hHalf.side * 4, dy, 1, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  function sliceAt(x: number, y: number, prevXPos: number, prevYPos: number) {
+    if (countdown > 0 || gameOver || Math.hypot(x - prevXPos, y - prevYPos) < 2.5) return;
+    for (let i = fsFruits.length - 1; i >= 0; i--) {
+      const f = fsFruits[i];
+      if (Math.hypot(f.x - x, f.y - y) <= f.r + 10) {
+        fsFruits.splice(i, 1);
+        if (f.kind === "minimomo") {
+          lives--;
+          fsBlitz = 0;
+          fsFlash = 0.65;
+          burst(f.x, f.y, BABY_MOMO_HEX[f.momoIdx], 14);
+          pop(f.x, f.y - 10, "-1 ♥", "#F43F5E");
+          updateHud();
+          if (lives <= 0) endGame("Out of hearts");
+          continue;
+        }
+        if (f.kind === "freeze") {
+          fsFreezeT = 4.5;
+          pop(f.x, f.y - 12, "FREEZE!", "#7DD3FC");
+        } else if (f.kind === "frenzy") {
+          fsFrenzyT = 4.0;
+          fsFrenzySpawnT = 0.05;
+          pop(f.x, f.y - 12, "FRENZY!", "#FB923C");
+        } else if (f.kind === "double") {
+          fsDoubleT = 5.5;
+          pop(f.x, f.y - 12, "2× SCORE!", "#FDE047");
+        }
+
+        const mult = fsDoubleT > 0 ? 2 : 1;
+        const crit = Math.random() < 0.08;
+        const pts = (crit ? 10 : 1) * mult;
+        score += pts;
+        fsCombo++;
+        fsComboT = 0.24;
+        actions.blip();
+
+        const jCol = JUICE_COLORS[f.kind];
+        pop(f.x, f.y - 8, crit ? `CRITICAL +${pts}!` : `+${pts}`, crit ? "#FDE047" : jCol);
+        burst(f.x, f.y, jCol, 12);
+        fsSplatters.push({
+          x: f.x,
+          y: f.y,
+          r: f.r * 1.35,
+          color: jCol,
+          life: 0,
+          max: 2.3,
+          blobs: Array.from({ length: 6 }, () => ({
+            dx: (Math.random() - 0.5) * 28,
+            dy: (Math.random() - 0.5) * 22,
+            r: 2 + Math.random() * 4,
+          })),
+        });
+        fsHalves.push({ kind: f.kind, x: f.x - 3, y: f.y, vx: f.vx - 52, vy: f.vy - 25, r: f.r, side: -1, rot: f.rot });
+        fsHalves.push({ kind: f.kind, x: f.x + 3, y: f.y, vx: f.vx + 52, vy: f.vy - 25, r: f.r, side: 1, rot: f.rot });
+        updateHud();
+      }
+    }
+  }
+
+  // ── Input handlers ─────────────────────────────────────────────────────────
+
   canvas.addEventListener("mousemove", (e) => {
-    if (!inGame || State.view !== "games" || gameOver) return;
+    if (!activeGame || State.view !== "games" || gameOver) return;
     State.lastActivity = performance.now();
     const r = canvas.getBoundingClientRect();
-    if (r.width <= 0) return;
-    targetX = Math.max(24, Math.min(STAGE_W - 24, ((e.clientX - r.left) / r.width) * STAGE_W));
+    if (r.width <= 0 || r.height <= 0) return;
+    const x = ((e.clientX - r.left) / r.width) * STAGE_W;
+    const y = ((e.clientY - r.top) / r.height) * STAGE_H;
+
+    if (activeGame === "starcatch") {
+      targetX = Math.max(24, Math.min(STAGE_W - 24, x));
+    } else {
+      const prev = fsTrail[fsTrail.length - 1];
+      fsTrail.push({ x, y, life: 0 });
+      if (fsTrail.length > 16) fsTrail.shift();
+      if (prev) sliceAt(x, y, prev.x, prev.y);
+    }
   });
 
   window.addEventListener("keydown", (e) => {
     if (State.mode !== "expanded" || State.view !== "games") return;
-    if (inGame && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
+    if (activeGame === "starcatch" && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
       e.preventDefault();
       keys.add(e.code);
       State.lastActivity = performance.now();
     } else if (e.code === "Escape") {
-      if (inGame) exitToPicker();
+      if (activeGame) exitToPicker();
       else actions.setView("overview");
     }
   });
@@ -433,16 +1038,537 @@ export function buildGames(actions: ViewActions): ViewHost {
   restartBtn.addEventListener("click", () => { actions.blip(); resetGame(); });
   playAgainBtn.addEventListener("click", () => { actions.blip(); resetGame(); });
 
+  // ── Per-game frame runners ─────────────────────────────────────────────────
+
+  function tickStarCatcher(dt: number, t: number, ctx: CanvasRenderingContext2D) {
+    const speedScale = 1 + Math.min(0.6, score * 0.0025);
+    const my = WATER_Y - 12;
+
+    if (!gameOver) {
+      if (keys.has("ArrowLeft")) targetX = Math.max(24, targetX - 370 * dt);
+      if (keys.has("ArrowRight")) targetX = Math.min(STAGE_W - 24, targetX + 370 * dt);
+      prevX = momoX;
+      momoX += (targetX - momoX) * Math.min(1, dt * 16);
+
+      if (countdown > 0) {
+        countdown = Math.max(0, countdown - dt);
+      } else {
+        spawnT -= dt;
+        if (spawnT <= 0) {
+          spawnT = Math.max(0.36, 0.62 - score * 0.0006) + Math.random() * 0.25;
+          const roll = Math.random();
+          const kind = roll < 0.21 ? "fiery" : roll < 0.26 ? "heart" : "star";
+          items.push({
+            kind,
+            x: 26 + Math.random() * (STAGE_W - 52),
+            y: -14,
+            vx: 0,
+            vy: (kind === "fiery" ? 112 : 88 + Math.random() * 35) * speedScale,
+            r: kind === "fiery" ? 13 : 9,
+            rot: Math.random() * 6,
+          });
+        }
+
+        shootT -= dt;
+        if (shootT <= 0) {
+          shootT = 4.0 + Math.random() * 3.0;
+          const fromLeft = Math.random() < 0.5;
+          items.push({
+            kind: "shoot",
+            x: fromLeft ? 40 : STAGE_W - 40,
+            y: -10,
+            vx: (fromLeft ? 1 : -1) * (95 + Math.random() * 45),
+            vy: 140 * speedScale,
+            r: 9.5,
+            rot: 0,
+          });
+        }
+
+        for (let i = items.length - 1; i >= 0; i--) {
+          const it = items[i];
+          it.x += it.vx * dt;
+          it.y += it.vy * dt;
+          it.rot += dt * 2.5;
+
+          if (Math.hypot(it.x - momoX, it.y - my) < 22 + it.r * 0.45) {
+            items.splice(i, 1);
+            if (it.kind === "fiery") {
+              lives--;
+              streak = 0;
+              playerBot.triggerEmote("annoyed", 0.55);
+              pop(it.x, it.y - 8, "-1 ♥", "#F4505E");
+              burst(it.x, it.y, "#F97316", 12);
+              if (lives <= 0) endGame("Lost all 3 hearts");
+            } else if (it.kind === "heart") {
+              lives = Math.min(3, lives + 1);
+              actions.blip();
+              playerBot.triggerEmote("love", 0.6);
+              pop(it.x, it.y - 8, "+1 ♥", "#F472B6");
+              burst(it.x, it.y, "#F472B6", 12);
+            } else if (it.kind === "shoot") {
+              score += 15;
+              hasScored = true;
+              streak++;
+              actions.blip();
+              playerBot.triggerEmote("happy", 0.55);
+              pop(it.x, it.y - 8, "+15", "#38BDF8");
+              burst(it.x, it.y, "#38BDF8", 14);
+            } else {
+              score += 5;
+              hasScored = true;
+              streak++;
+              actions.blip();
+              playerBot.triggerEmote("happy", 0.4);
+              pop(it.x, it.y - 8, "+5", "#FDE047");
+              burst(it.x, it.y, "#FDE047", 9);
+            }
+            updateHud();
+            continue;
+          }
+
+          if (it.y >= WATER_Y + 4) {
+            items.splice(i, 1);
+            const rCol =
+              it.kind === "star" ? "rgba(253, 224, 71, 0.75)"
+                : it.kind === "shoot" ? "rgba(125, 211, 252, 0.75)"
+                  : it.kind === "heart" ? "rgba(244, 114, 182, 0.75)"
+                    : "rgba(251, 146, 60, 0.75)";
+            spawnRipple(it.x, rCol);
+
+            if (it.kind === "star") {
+              streak = 0;
+              score = Math.max(0, score - 3);
+              pop(Math.max(20, Math.min(STAGE_W - 20, it.x)), WATER_Y - 6, "-3", "#FCA5A5");
+              if (hasScored && score <= 0) endGame("Score dropped to 0");
+              updateHud();
+            }
+          }
+        }
+      }
+    }
+
+    const mx = 486;
+    const moonY = 34;
+
+    const sky = ctx.createLinearGradient(0, 0, 0, WATER_Y);
+    sky.addColorStop(0, "#030612");
+    sky.addColorStop(0.42, "#091430");
+    sky.addColorStop(0.78, "#142754");
+    sky.addColorStop(1, "#223D73");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, STAGE_W, WATER_Y);
+
+    const neb = ctx.createRadialGradient(STAGE_W * 0.32, 36, 8, STAGE_W * 0.32, 36, 220);
+    neb.addColorStop(0, "rgba(125, 211, 252, 0.12)");
+    neb.addColorStop(0.5, "rgba(167, 139, 250, 0.06)");
+    neb.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = neb;
+    ctx.fillRect(0, 0, STAGE_W, WATER_Y);
+
+    for (const s of bgStars) {
+      const a = 0.25 + 0.65 * (0.5 + 0.5 * Math.sin(t * s.s + s.p));
+      ctx.globalAlpha = a;
+      ctx.fillStyle = s.tint;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+      if (s.sparkle && a > 0.68) {
+        ctx.strokeStyle = s.tint;
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        ctx.moveTo(s.x - 3.5, s.y);
+        ctx.lineTo(s.x + 3.5, s.y);
+        ctx.moveTo(s.x, s.y - 3.5);
+        ctx.lineTo(s.x, s.y + 3.5);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    const halo = ctx.createRadialGradient(mx, moonY, 8, mx, moonY, 56);
+    halo.addColorStop(0, "rgba(254, 249, 195, 0.94)");
+    halo.addColorStop(0.24, "rgba(254, 243, 199, 0.26)");
+    halo.addColorStop(0.6, "rgba(147, 197, 253, 0.08)");
+    halo.addColorStop(1, "rgba(0,0,0,0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(mx, moonY, 56, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#FEF9C3";
+    ctx.beginPath();
+    ctx.arc(mx, moonY, 12.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(180, 170, 130, 0.22)";
+    ctx.beginPath();
+    ctx.arc(mx - 3, moonY - 2, 3.2, 0, Math.PI * 2);
+    ctx.arc(mx + 4, moonY + 3, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (const cl of clouds) {
+      cl.x = (cl.x + cl.vx * dt) % (STAGE_W + 160);
+      drawGhibliCloudBank(ctx, cl.x - 80, cl.y, cl.lobes, cl.alpha, mx, moonY);
+    }
+
+    const farGrad = ctx.createLinearGradient(0, WATER_Y - 38, 0, WATER_Y);
+    farGrad.addColorStop(0, "#1D3466");
+    farGrad.addColorStop(1, "#0E1C3D");
+    ctx.fillStyle = farGrad;
+    traceRidge(ctx, FAR_PEAKS, WATER_Y, 1);
+    ctx.fill();
+
+    const mist1 = ctx.createLinearGradient(0, WATER_Y - 22, 0, WATER_Y);
+    mist1.addColorStop(0, "rgba(147, 197, 253, 0)");
+    mist1.addColorStop(1, "rgba(147, 197, 253, 0.14)");
+    ctx.fillStyle = mist1;
+    ctx.fillRect(0, WATER_Y - 22, STAGE_W, 22);
+
+    const midGrad = ctx.createLinearGradient(0, WATER_Y - 26, 0, WATER_Y);
+    midGrad.addColorStop(0, "#12234A");
+    midGrad.addColorStop(1, "#09132B");
+    ctx.fillStyle = midGrad;
+    traceRidge(ctx, MID_PEAKS, WATER_Y, 1);
+    ctx.fill();
+
+    ctx.fillStyle = "#050B1C";
+    traceRidge(ctx, NEAR_PEAKS, WATER_Y, 1);
+    ctx.fill();
+
+    const water = ctx.createLinearGradient(0, WATER_Y, 0, STAGE_H);
+    water.addColorStop(0, "#122752");
+    water.addColorStop(0.35, "#0B1938");
+    water.addColorStop(1, "#030712");
+    ctx.fillStyle = water;
+    ctx.fillRect(0, WATER_Y, STAGE_W, STAGE_H - WATER_Y);
+
+    ctx.fillStyle = "rgba(4, 8, 20, 0.55)";
+    traceRidge(ctx, FAR_PEAKS, WATER_Y, -0.58);
+    ctx.fill();
+    ctx.fillStyle = "rgba(3, 6, 15, 0.65)";
+    traceRidge(ctx, MID_PEAKS, WATER_Y, -0.55);
+    ctx.fill();
+
+    const refGlow = ctx.createRadialGradient(mx, WATER_Y + 12, 2, mx, WATER_Y + 16, 44);
+    refGlow.addColorStop(0, "rgba(254, 249, 195, 0.34)");
+    refGlow.addColorStop(0.45, "rgba(186, 230, 253, 0.14)");
+    refGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = refGlow;
+    ctx.fillRect(mx - 48, WATER_Y, 96, STAGE_H - WATER_Y);
+
+    ctx.save();
+    ctx.globalAlpha = 0.22;
+    ctx.fillStyle = "#FEF9C3";
+    ctx.beginPath();
+    ctx.ellipse(mx, WATER_Y + 9, 11, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    for (let i = 0; i < 14; i++) {
+      const ry = WATER_Y + 1.5 + i * 2.1;
+      const taper = 1 - i / 16;
+      const rx = mx + Math.sin(t * 2.1 + i * 1.7) * (1.5 + i * 0.18);
+      const rw = Math.max(1.8, (13 * taper) + Math.sin(t * 2.8 + i * 1.3) * 2.2);
+      const alpha = (0.38 * taper) * (0.72 + 0.28 * Math.sin(t * 3.4 + i * 2.1));
+      ctx.fillStyle = i % 3 === 0
+        ? `rgba(186, 230, 253, ${Math.max(0.03, alpha * 0.8)})`
+        : `rgba(254, 249, 195, ${Math.max(0.04, alpha)})`;
+      ctx.beginPath();
+      ctx.ellipse(rx, ry, rw, 0.7, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.strokeStyle = "rgba(186, 230, 253, 0.18)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, WATER_Y);
+    ctx.lineTo(STAGE_W, WATER_Y);
+    ctx.stroke();
+
+    for (let i = ripples.length - 1; i >= 0; i--) {
+      const rp = ripples[i];
+      rp.age += dt;
+      if (rp.age >= rp.maxAge) {
+        ripples.splice(i, 1);
+        continue;
+      }
+      const p = rp.age / rp.maxAge;
+      const ease = 1 - Math.pow(1 - p, 2);
+      ctx.save();
+      ctx.strokeStyle = rp.color;
+      ctx.lineWidth = 1.2;
+      ctx.globalAlpha = (1 - p) * 0.7;
+      ctx.beginPath();
+      ctx.ellipse(rp.x, rp.y, 4 + ease * 20, 1.5 + ease * 5.5, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      if (p > 0.18) {
+        const p2 = (p - 0.18) / 0.82;
+        ctx.globalAlpha = (1 - p2) * 0.45;
+        ctx.beginPath();
+        ctx.ellipse(rp.x, rp.y, 2 + p2 * 14, 1 + p2 * 3.8, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    fieryBot.lookX = 0;
+    fieryBot.lookY = 0.6;
+    fieryBot.update(dt);
+
+    for (const it of items) {
+      if (it.kind === "star") {
+        drawStar(ctx, it.x, it.y, it.r, it.rot, "#FDE047", "rgba(253,224,71,0.85)");
+      } else if (it.kind === "shoot") {
+        const tx = it.x - it.vx * 0.22;
+        const ty = it.y - it.vy * 0.22;
+        const tg = ctx.createLinearGradient(it.x, it.y, tx, ty);
+        tg.addColorStop(0, "rgba(125,211,252,0.95)");
+        tg.addColorStop(1, "rgba(125,211,252,0)");
+        ctx.strokeStyle = tg;
+        ctx.lineWidth = 3.5;
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(it.x, it.y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        drawStar(ctx, it.x, it.y, 10, it.rot * 1.6, "#7DD3FC", "rgba(56,189,248,0.95)");
+      } else if (it.kind === "heart") {
+        ctx.save();
+        ctx.translate(it.x, it.y);
+        ctx.shadowColor = "#F472B6";
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = "#F472B6";
+        ctx.font = "16px system-ui";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("♥", 0, 0);
+        ctx.restore();
+      } else {
+        drawFieryAura(ctx, it.x, it.y, t);
+        ctx.save();
+        ctx.translate(it.x - 20, it.y - 20);
+        fieryBot.draw(ctx, 40, 40);
+        ctx.restore();
+      }
+    }
+
+    if (streak >= 5 && !gameOver) {
+      const aura = ctx.createRadialGradient(momoX, my, 8, momoX, my, 28);
+      aura.addColorStop(0, "rgba(125,211,252,0.35)");
+      aura.addColorStop(1, "rgba(125,211,252,0)");
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(momoX, my, 28, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    let watchX = targetX;
+    let watchY = my - 60;
+    let bestDist = Infinity;
+    for (const it of items) {
+      if (it.kind === "fiery") continue;
+      const d = Math.hypot(it.x - momoX, it.y - my);
+      if (d < bestDist) {
+        bestDist = d;
+        watchX = it.x;
+        watchY = it.y;
+      }
+    }
+    playerBot.lookX = Math.max(-1, Math.min(1, (watchX - momoX) / 90));
+    playerBot.lookY = Math.max(-1, Math.min(0.2, (watchY - my) / 90));
+    playerBot.tgTilt = Math.max(-0.2, Math.min(0.2, (momoX - prevX) * 0.025));
+    playerBot.update(dt);
+
+    ctx.save();
+    ctx.globalAlpha = 0.22;
+    ctx.translate(momoX, WATER_Y + 14);
+    ctx.scale(1, -0.58);
+    ctx.translate(-BOT_BOX / 2, -BOT_BOX / 2);
+    playerBot.draw(ctx, BOT_BOX, BOT_BOX);
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(momoX - BOT_BOX / 2, my - BOT_BOX / 2);
+    playerBot.draw(ctx, BOT_BOX, BOT_BOX);
+    ctx.restore();
+  }
+
+  function tickFruitSlasher(rawDt: number, ctx: CanvasRenderingContext2D) {
+    const simDt = fsFreezeT > 0 ? rawDt * 0.45 : rawDt;
+
+    if (!gameOver) {
+      if (fsFreezeT > 0) {
+        fsFreezeT = Math.max(0, fsFreezeT - rawDt);
+        if (fsFreezeT === 0) updateHud();
+      }
+      if (fsFrenzyT > 0) {
+        fsFrenzyT = Math.max(0, fsFrenzyT - rawDt);
+        fsFrenzySpawnT -= rawDt;
+        if (fsFrenzySpawnT <= 0) {
+          fsFrenzySpawnT = 0.22;
+          spawnFrenzyFruit();
+        }
+        if (fsFrenzyT === 0) updateHud();
+      }
+      if (fsDoubleT > 0) {
+        fsDoubleT = Math.max(0, fsDoubleT - rawDt);
+        if (fsDoubleT === 0) updateHud();
+      }
+      if (fsBlitzT > 0) {
+        fsBlitzT = Math.max(0, fsBlitzT - rawDt);
+        if (fsBlitzT === 0) fsBlitz = 0;
+      }
+      if (fsComboT > 0) {
+        fsComboT -= rawDt;
+        if (fsComboT <= 0) {
+          if (fsCombo >= 3) {
+            fsBlitz = Math.min(4, fsBlitz + 1);
+            fsBlitzT = 4.0;
+            const blitzPts = fsBlitz >= 2 ? fsBlitz * 5 : 0;
+            const total = fsCombo + blitzPts;
+            score += total;
+            pop(
+              STAGE_W / 2,
+              34,
+              fsBlitz >= 2 ? `${fsCombo} COMBO + BLITZ! +${total}` : `${fsCombo} FRUIT COMBO! +${fsCombo}`,
+              "#FDE047",
+            );
+            updateHud();
+          }
+          fsCombo = 0;
+        }
+      }
+
+      if (countdown > 0) {
+        countdown = Math.max(0, countdown - rawDt);
+      } else {
+        fsWaveT -= simDt;
+        if (fsWaveT <= 0) {
+          fsWaveT = 0.8 + Math.random() * 0.55;
+          spawnFruitWave();
+        }
+      }
+
+      for (let i = fsFruits.length - 1; i >= 0; i--) {
+        const f = fsFruits[i];
+        f.x += f.vx * simDt;
+        f.y += f.vy * simDt;
+        f.vy += 290 * simDt;
+        f.rot += f.vr * simDt;
+        if (f.y > STAGE_H + 26 && f.vy > 0) {
+          fsFruits.splice(i, 1);
+          if (
+            f.kind !== "minimomo" &&
+            !f.fromFrenzy &&
+            f.kind !== "freeze" &&
+            f.kind !== "frenzy" &&
+            f.kind !== "double"
+          ) {
+            lives--;
+            fsBlitz = 0;
+            pop(Math.max(24, Math.min(STAGE_W - 24, f.x)), STAGE_H - 18, "-1 ♥", "#F43F5E");
+            updateHud();
+            if (lives <= 0) endGame("Out of hearts");
+          }
+        }
+      }
+    }
+
+    drawDojoWood(ctx);
+    if (fsFreezeT > 0) {
+      ctx.fillStyle = "rgba(56, 189, 248, 0.14)";
+      ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+    }
+
+    for (let i = fsSplatters.length - 1; i >= 0; i--) {
+      const sp = fsSplatters[i];
+      sp.life += rawDt;
+      if (sp.life >= sp.max) {
+        fsSplatters.splice(i, 1);
+        continue;
+      }
+      ctx.save();
+      ctx.globalAlpha = 0.3 * (1 - sp.life / sp.max);
+      ctx.fillStyle = sp.color;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2);
+      ctx.fill();
+      for (const b of sp.blobs) {
+        ctx.beginPath();
+        ctx.arc(sp.x + b.dx, sp.y + b.dy, b.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Update all real BotEngine Baby Momos once per frame
+    for (const bot of babyBots) bot.update(simDt);
+
+    for (const f of fsFruits) {
+      if (f.kind === "minimomo") {
+        const bot = babyBots[f.momoIdx];
+        ctx.save();
+        ctx.translate(f.x - 21, f.y - 21);
+        bot.draw(ctx, 42, 42);
+        ctx.restore();
+      } else {
+        drawRealFruit(ctx, f);
+      }
+    }
+
+    for (let i = fsHalves.length - 1; i >= 0; i--) {
+      const hHalf = fsHalves[i];
+      hHalf.x += hHalf.vx * simDt;
+      hHalf.y += hHalf.vy * simDt;
+      hHalf.vy += 320 * simDt;
+      hHalf.rot += hHalf.side * simDt * 4.5;
+      if (hHalf.y > STAGE_H + 26) {
+        fsHalves.splice(i, 1);
+        continue;
+      }
+      drawSlicedHalf(ctx, hHalf);
+    }
+
+    for (let i = fsTrail.length - 1; i >= 0; i--) {
+      fsTrail[i].life += rawDt;
+      if (fsTrail[i].life > 0.14) fsTrail.splice(i, 1);
+    }
+    if (fsTrail.length > 1) {
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.shadowColor = fsFreezeT > 0 ? "#BAE6FD" : fsDoubleT > 0 ? "#FDE047" : "#38BDF8";
+      ctx.shadowBlur = 10;
+      for (let i = 1; i < fsTrail.length; i++) {
+        ctx.strokeStyle = `rgba(224,242,254,${1 - fsTrail[i].life / 0.14})`;
+        ctx.lineWidth = (i / fsTrail.length) * 4.8;
+        ctx.beginPath();
+        ctx.moveTo(fsTrail[i - 1].x, fsTrail[i - 1].y);
+        ctx.lineTo(fsTrail[i].x, fsTrail[i].y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    if (fsFlash > 0) {
+      fsFlash = Math.max(0, fsFlash - rawDt * 2.5);
+      ctx.fillStyle = `rgba(255,255,255,${fsFlash * 0.75})`;
+      ctx.fillRect(0, 0, STAGE_W, STAGE_H);
+    }
+  }
+
   return {
     el: root,
     sync() {
-      if (State.view !== "games" && inGame) {
+      const latest = loadAllBest();
+      if (JSON.stringify(latest) !== JSON.stringify(bestScores)) {
+        bestScores = latest;
+        renderPicker();
+      }
+      if (State.view !== "games" && activeGame) {
         exitToPicker();
       }
       updateHud();
     },
     tick(nowMs: number) {
-      if (State.mode !== "expanded" || State.view !== "games" || !inGame) {
+      if (State.mode !== "expanded" || State.view !== "games" || !activeGame) {
         lastTickMs = nowMs;
         return false;
       }
@@ -461,329 +1587,9 @@ export function buildGames(actions: ViewActions): ViewHost {
       if (!ctx) return false;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const speedScale = 1 + Math.min(0.6, score * 0.0025);
-      const my = WATER_Y - 12;
-
-      if (!gameOver) {
-        if (keys.has("ArrowLeft")) targetX = Math.max(24, targetX - 370 * dt);
-        if (keys.has("ArrowRight")) targetX = Math.min(STAGE_W - 24, targetX + 370 * dt);
-        prevX = momoX;
-        momoX += (targetX - momoX) * Math.min(1, dt * 16);
-
-        if (countdown > 0) {
-          countdown = Math.max(0, countdown - dt);
-        } else {
-          spawnT -= dt;
-          if (spawnT <= 0) {
-            spawnT = Math.max(0.36, 0.62 - score * 0.0006) + Math.random() * 0.25;
-            const roll = Math.random();
-            const kind = roll < 0.21 ? "fiery" : roll < 0.26 ? "heart" : "star";
-            items.push({
-              kind,
-              x: 26 + Math.random() * (STAGE_W - 52),
-              y: -14,
-              vx: 0,
-              vy: (kind === "fiery" ? 112 : 88 + Math.random() * 35) * speedScale,
-              r: kind === "fiery" ? 13 : 9,
-              rot: Math.random() * 6,
-            });
-          }
-
-          shootT -= dt;
-          if (shootT <= 0) {
-            shootT = 4.0 + Math.random() * 3.0;
-            const fromLeft = Math.random() < 0.5;
-            items.push({
-              kind: "shoot",
-              x: fromLeft ? 40 : STAGE_W - 40,
-              y: -10,
-              vx: (fromLeft ? 1 : -1) * (95 + Math.random() * 45),
-              vy: 140 * speedScale,
-              r: 9.5,
-              rot: 0,
-            });
-          }
-
-          for (let i = items.length - 1; i >= 0; i--) {
-            const it = items[i];
-            it.x += it.vx * dt;
-            it.y += it.vy * dt;
-            it.rot += dt * 2.5;
-
-            if (Math.hypot(it.x - momoX, it.y - my) < 22 + it.r * 0.45) {
-              items.splice(i, 1);
-              if (it.kind === "fiery") {
-                lives--;
-                streak = 0;
-                playerBot.triggerEmote("annoyed", 0.55);
-                pop(it.x, it.y - 8, "-1 ♥", "#F4505E");
-                burst(it.x, it.y, "#F97316", 12);
-                if (lives <= 0) endGame("Lost all 3 lives");
-              } else if (it.kind === "heart") {
-                lives = Math.min(3, lives + 1);
-                actions.blip();
-                playerBot.triggerEmote("love", 0.6);
-                pop(it.x, it.y - 8, "+1 ♥", "#F472B6");
-                burst(it.x, it.y, "#F472B6", 12);
-              } else if (it.kind === "shoot") {
-                score += 15;
-                hasScored = true;
-                streak++;
-                actions.blip();
-                playerBot.triggerEmote("happy", 0.55);
-                pop(it.x, it.y - 8, "+15", "#38BDF8");
-                burst(it.x, it.y, "#38BDF8", 14);
-              } else {
-                score += 5;
-                hasScored = true;
-                streak++;
-                actions.blip();
-                playerBot.triggerEmote("happy", 0.4);
-                pop(it.x, it.y - 8, "+5", "#FDE047");
-                burst(it.x, it.y, "#FDE047", 9);
-              }
-              updateHud();
-              continue;
-            }
-
-            if (it.y >= WATER_Y + 4) {
-              items.splice(i, 1);
-              // Water ripple whenever Momo misses catching an item!
-              const rCol =
-                it.kind === "star" ? "rgba(253, 224, 71, 0.75)"
-                  : it.kind === "shoot" ? "rgba(125, 211, 252, 0.75)"
-                  : it.kind === "heart" ? "rgba(244, 114, 182, 0.75)"
-                  : "rgba(251, 146, 60, 0.75)";
-              spawnRipple(it.x, rCol);
-
-              if (it.kind === "star") {
-                streak = 0;
-                score = Math.max(0, score - 3);
-                pop(Math.max(20, Math.min(STAGE_W - 20, it.x)), WATER_Y - 6, "-3", "#FCA5A5");
-                if (hasScored && score <= 0) endGame("Score dropped to 0");
-                updateHud();
-              }
-            }
-          }
-        }
-      }
-
       const t = nowMs / 1000;
-      const mx = 486;
-      const moonY = 34;
-
-      // 1. Deep Shinkai night sky
-      const sky = ctx.createLinearGradient(0, 0, 0, WATER_Y);
-      sky.addColorStop(0, "#030612");
-      sky.addColorStop(0.42, "#091430");
-      sky.addColorStop(0.78, "#142754");
-      sky.addColorStop(1, "#223D73");
-      ctx.fillStyle = sky;
-      ctx.fillRect(0, 0, STAGE_W, WATER_Y);
-
-      const neb = ctx.createRadialGradient(STAGE_W * 0.32, 36, 8, STAGE_W * 0.32, 36, 220);
-      neb.addColorStop(0, "rgba(125, 211, 252, 0.12)");
-      neb.addColorStop(0.5, "rgba(167, 139, 250, 0.06)");
-      neb.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = neb;
-      ctx.fillRect(0, 0, STAGE_W, WATER_Y);
-
-      // 2. Twinkling stars + 4-point sparkles
-      for (const s of bgStars) {
-        const a = 0.25 + 0.65 * (0.5 + 0.5 * Math.sin(t * s.s + s.p));
-        ctx.globalAlpha = a;
-        ctx.fillStyle = s.tint;
-        ctx.beginPath();
-        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-        ctx.fill();
-        if (s.sparkle && a > 0.68) {
-          ctx.strokeStyle = s.tint;
-          ctx.lineWidth = 0.7;
-          ctx.beginPath();
-          ctx.moveTo(s.x - 3.5, s.y);
-          ctx.lineTo(s.x + 3.5, s.y);
-          ctx.moveTo(s.x, s.y - 3.5);
-          ctx.lineTo(s.x, s.y + 3.5);
-          ctx.stroke();
-        }
-      }
-      ctx.globalAlpha = 1;
-
-      // 3. Realistic Moon + atmospheric halo
-      const halo = ctx.createRadialGradient(mx, moonY, 8, mx, moonY, 56);
-      halo.addColorStop(0, "rgba(254, 249, 195, 0.94)");
-      halo.addColorStop(0.24, "rgba(254, 243, 199, 0.26)");
-      halo.addColorStop(0.6, "rgba(147, 197, 253, 0.08)");
-      halo.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(mx, moonY, 56, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#FEF9C3";
-      ctx.beginPath();
-      ctx.arc(mx, moonY, 12.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "rgba(180, 170, 130, 0.22)";
-      ctx.beginPath();
-      ctx.arc(mx - 3, moonY - 2, 3.2, 0, Math.PI * 2);
-      ctx.arc(mx + 4, moonY + 3, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 4. Night-biome sculpted Ghibli clouds
-      for (const cl of clouds) {
-        cl.x = (cl.x + cl.vx * dt) % (STAGE_W + 160);
-        drawGhibliCloudBank(ctx, cl.x - 80, cl.y, cl.lobes, cl.alpha, mx, moonY);
-      }
-
-      // 5. Luxurious multi-layer alpine mountains + valley mist
-      const farGrad = ctx.createLinearGradient(0, WATER_Y - 38, 0, WATER_Y);
-      farGrad.addColorStop(0, "#1D3466");
-      farGrad.addColorStop(1, "#0E1C3D");
-      ctx.fillStyle = farGrad;
-      traceRidge(ctx, FAR_PEAKS, WATER_Y, 1);
-      ctx.fill();
-
-      const mist1 = ctx.createLinearGradient(0, WATER_Y - 22, 0, WATER_Y);
-      mist1.addColorStop(0, "rgba(147, 197, 253, 0)");
-      mist1.addColorStop(1, "rgba(147, 197, 253, 0.14)");
-      ctx.fillStyle = mist1;
-      ctx.fillRect(0, WATER_Y - 22, STAGE_W, 22);
-
-      const midGrad = ctx.createLinearGradient(0, WATER_Y - 26, 0, WATER_Y);
-      midGrad.addColorStop(0, "#12234A");
-      midGrad.addColorStop(1, "#09132B");
-      ctx.fillStyle = midGrad;
-      traceRidge(ctx, MID_PEAKS, WATER_Y, 1);
-      ctx.fill();
-
-      ctx.fillStyle = "#050B1C";
-      traceRidge(ctx, NEAR_PEAKS, WATER_Y, 1);
-      ctx.fill();
-
-      // 6. Calm Mirror Lake floor
-      const water = ctx.createLinearGradient(0, WATER_Y, 0, STAGE_H);
-      water.addColorStop(0, "#122752");
-      water.addColorStop(0.35, "#0B1938");
-      water.addColorStop(1, "#030712");
-      ctx.fillStyle = water;
-      ctx.fillRect(0, WATER_Y, STAGE_W, STAGE_H - WATER_Y);
-
-      // Inverted mountain reflections
-      ctx.fillStyle = "rgba(4, 8, 20, 0.55)";
-      traceRidge(ctx, FAR_PEAKS, WATER_Y, -0.58);
-      ctx.fill();
-      ctx.fillStyle = "rgba(3, 6, 15, 0.65)";
-      traceRidge(ctx, MID_PEAKS, WATER_Y, -0.55);
-      ctx.fill();
-
-      // Realistic Moon Reflection: soft reflected lunar disc + diffused light path + organic glints
-      const refGlow = ctx.createRadialGradient(mx, WATER_Y + 12, 2, mx, WATER_Y + 16, 44);
-      refGlow.addColorStop(0, "rgba(254, 249, 195, 0.34)");
-      refGlow.addColorStop(0.45, "rgba(186, 230, 253, 0.14)");
-      refGlow.addColorStop(1, "rgba(0, 0, 0, 0)");
-      ctx.fillStyle = refGlow;
-      ctx.fillRect(mx - 48, WATER_Y, 96, STAGE_H - WATER_Y);
-
-      // Reflected blurred lunar orb near waterline
-      ctx.save();
-      ctx.globalAlpha = 0.22;
-      ctx.fillStyle = "#FEF9C3";
-      ctx.beginPath();
-      ctx.ellipse(mx, WATER_Y + 9, 11, 5.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // Organic shimmering moonlight path tapering downward
-      for (let i = 0; i < 14; i++) {
-        const ry = WATER_Y + 1.5 + i * 2.1;
-        const taper = 1 - i / 16;
-        const rx = mx + Math.sin(t * 2.1 + i * 1.7) * (1.5 + i * 0.18);
-        const rw = Math.max(1.8, (13 * taper) + Math.sin(t * 2.8 + i * 1.3) * 2.2);
-        const alpha = (0.38 * taper) * (0.72 + 0.28 * Math.sin(t * 3.4 + i * 2.1));
-        ctx.fillStyle = i % 3 === 0
-          ? `rgba(186, 230, 253, ${Math.max(0.03, alpha * 0.8)})`
-          : `rgba(254, 249, 195, ${Math.max(0.04, alpha)})`;
-        ctx.beginPath();
-        ctx.ellipse(rx, ry, rw, 0.7, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Subtle shoreline gleam
-      ctx.strokeStyle = "rgba(186, 230, 253, 0.18)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, WATER_Y);
-      ctx.lineTo(STAGE_W, WATER_Y);
-      ctx.stroke();
-
-      // Expanding water ripples when Momo misses catching an item
-      for (let i = ripples.length - 1; i >= 0; i--) {
-        const rp = ripples[i];
-        rp.age += dt;
-        if (rp.age >= rp.maxAge) {
-          ripples.splice(i, 1);
-          continue;
-        }
-        const p = rp.age / rp.maxAge;
-        const ease = 1 - Math.pow(1 - p, 2);
-        ctx.save();
-        ctx.strokeStyle = rp.color;
-        ctx.lineWidth = 1.2;
-        ctx.globalAlpha = (1 - p) * 0.7;
-        ctx.beginPath();
-        ctx.ellipse(rp.x, rp.y, 4 + ease * 20, 1.5 + ease * 5.5, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        if (p > 0.18) {
-          const p2 = (p - 0.18) / 0.82;
-          ctx.globalAlpha = (1 - p2) * 0.45;
-          ctx.beginPath();
-          ctx.ellipse(rp.x, rp.y, 2 + p2 * 14, 1 + p2 * 3.8, 0, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-        ctx.restore();
-      }
-
-      // Update fiery BotEngine once per frame (always open angry eyes)
-      fieryBot.lookX = 0;
-      fieryBot.lookY = 0.6;
-      fieryBot.update(dt);
-
-      for (const it of items) {
-        if (it.kind === "star") {
-          drawStar(ctx, it.x, it.y, it.r, it.rot, "#FDE047", "rgba(253,224,71,0.85)");
-        } else if (it.kind === "shoot") {
-          const tx = it.x - it.vx * 0.22;
-          const ty = it.y - it.vy * 0.22;
-          const tg = ctx.createLinearGradient(it.x, it.y, tx, ty);
-          tg.addColorStop(0, "rgba(125,211,252,0.95)");
-          tg.addColorStop(1, "rgba(125,211,252,0)");
-          ctx.strokeStyle = tg;
-          ctx.lineWidth = 3.5;
-          ctx.lineCap = "round";
-          ctx.beginPath();
-          ctx.moveTo(it.x, it.y);
-          ctx.lineTo(tx, ty);
-          ctx.stroke();
-          drawStar(ctx, it.x, it.y, 10, it.rot * 1.6, "#7DD3FC", "rgba(56,189,248,0.95)");
-        } else if (it.kind === "heart") {
-          ctx.save();
-          ctx.translate(it.x, it.y);
-          ctx.shadowColor = "#F472B6";
-          ctx.shadowBlur = 8;
-          ctx.fillStyle = "#F472B6";
-          ctx.font = "16px system-ui";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText("♥", 0, 0);
-          ctx.restore();
-        } else {
-          drawFieryAura(ctx, it.x, it.y, t);
-          ctx.save();
-          ctx.translate(it.x - 20, it.y - 20);
-          fieryBot.draw(ctx, 40, 40);
-          ctx.restore();
-        }
-      }
+      if (activeGame === "starcatch") tickStarCatcher(dt, t, ctx);
+      else tickFruitSlasher(dt, ctx);
 
       for (let i = parts.length - 1; i >= 0; i--) {
         const p = parts[i];
@@ -806,63 +1612,17 @@ export function buildGames(actions: ViewActions): ViewHost {
         const p = pops[i];
         p.life += dt;
         p.y -= 28 * dt;
-        if (p.life >= 0.65) {
+        if (p.life >= 0.72) {
           pops.splice(i, 1);
           continue;
         }
-        ctx.globalAlpha = 1 - p.life / 0.65;
+        ctx.globalAlpha = 1 - p.life / 0.72;
         ctx.font = "700 11px system-ui";
         ctx.fillStyle = p.color;
         ctx.fillText(p.text, p.x - 10, p.y);
       }
       ctx.globalAlpha = 1;
 
-      if (streak >= 5 && !gameOver) {
-        const aura = ctx.createRadialGradient(momoX, my, 8, momoX, my, 28);
-        aura.addColorStop(0, "rgba(125,211,252,0.35)");
-        aura.addColorStop(1, "rgba(125,211,252,0)");
-        ctx.fillStyle = aura;
-        ctx.beginPath();
-        ctx.arc(momoX, my, 28, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Make Momo's eyes watch the nearest falling star/shooting star (or cursor if sky is empty)
-      let watchX = targetX;
-      let watchY = my - 60;
-      let bestDist = Infinity;
-      for (const it of items) {
-        if (it.kind === "fiery") continue;
-        const d = Math.hypot(it.x - momoX, it.y - my);
-        if (d < bestDist) {
-          bestDist = d;
-          watchX = it.x;
-          watchY = it.y;
-        }
-      }
-      const dx = watchX - momoX;
-      const dy = watchY - my;
-      playerBot.lookX = Math.max(-1, Math.min(1, dx / 90));
-      playerBot.lookY = Math.max(-1, Math.min(0.2, dy / 90));
-      playerBot.tgTilt = Math.max(-0.2, Math.min(0.2, (momoX - prevX) * 0.025));
-      playerBot.update(dt);
-
-      // Inverted Momo reflection on the mirror lake
-      ctx.save();
-      ctx.globalAlpha = 0.22;
-      ctx.translate(momoX, WATER_Y + 14);
-      ctx.scale(1, -0.58);
-      ctx.translate(-BOT_BOX / 2, -BOT_BOX / 2);
-      playerBot.draw(ctx, BOT_BOX, BOT_BOX);
-      ctx.restore();
-
-      // Real Momo standing above the water
-      ctx.save();
-      ctx.translate(momoX - BOT_BOX / 2, my - BOT_BOX / 2);
-      playerBot.draw(ctx, BOT_BOX, BOT_BOX);
-      ctx.restore();
-
-      // 3-second head start countdown overlay
       if (countdown > 0 && !gameOver) {
         const n = Math.ceil(countdown);
         const frac = countdown - Math.floor(countdown);
@@ -879,12 +1639,12 @@ export function buildGames(actions: ViewActions): ViewHost {
         ctx.fillText(String(n), 0, 0);
         ctx.shadowBlur = 0;
         ctx.font = "600 11px system-ui";
-        ctx.fillStyle = "#94A3B8";
-        ctx.fillText("Get ready!", 0, 28);
+        ctx.fillStyle = "#E2E8F0";
+        ctx.fillText(activeGame === "fruitslasher" ? "Swipe to slice!" : "Get ready!", 0, 28);
         ctx.restore();
       }
 
-      return !gameOver || parts.length > 0 || pops.length > 0 || ripples.length > 0;
+      return !gameOver || parts.length > 0 || pops.length > 0 || ripples.length > 0 || fsHalves.length > 0 || fsSplatters.length > 0 || fsTrail.length > 0;
     },
   };
 }

@@ -734,6 +734,12 @@ export class Island {
           this.confirmResetTimer = null;
         }
         State.settings = { ...DEFAULT_SETTINGS };
+        try {
+          localStorage.removeItem("momo.games.best.v1");
+          localStorage.removeItem("momo.games.starcatch.best.v1");
+        } catch {
+          // ignore storage errors
+        }
         void Bridge.saveSettings(State.settings);
         this.applySettings();
         setLanguage(resolveLanguage(State.settings.language, systemLanguages()));
